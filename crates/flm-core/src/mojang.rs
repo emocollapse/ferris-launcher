@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use tokio::fs;
+use sha1::Digest;
 
 use crate::{
     FlmError, Result,
@@ -47,6 +48,28 @@ pub struct VersionDetails {
     pub libraries: Vec<Library>,
     pub arguments: Option<VersionArguments>,
     pub minecraft_arguments: Option<String>,
+    pub logging: Option<LoggingConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggingConfig {
+    pub client: Option<LoggingClient>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggingClient {
+    pub argument: String,
+    pub file: LoggingFile,
+    #[serde(rename = "type")]
+    pub log_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggingFile {
+    pub id: String,
+    pub sha1: String,
+    pub size: u64,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +128,7 @@ pub struct LibraryArtifact {
 pub struct LibraryRule {
     pub action: String,
     pub os: Option<LibraryRuleOs>,
+    pub features: Option<std::collections::HashMap<String, bool>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

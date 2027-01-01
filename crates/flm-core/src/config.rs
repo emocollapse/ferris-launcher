@@ -337,7 +337,7 @@ fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
 
 #[cfg(windows)]
 fn replace_file(source: &Path, destination: &Path) -> Result<()> {
-    use std::{os::windows::ffi::OsStrExt, ptr};
+    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     };
@@ -362,7 +362,6 @@ fn replace_file(source: &Path, destination: &Path) -> Result<()> {
             std::io::Error::last_os_error(),
         ));
     }
-    let _ = ptr::null::<u16>();
     Ok(())
 }
 

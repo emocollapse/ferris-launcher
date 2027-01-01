@@ -30,6 +30,8 @@ pub enum FlmError {
     JavaNotFound,
     #[error("Process operation failed: {0}")]
     Process(String),
+    #[error("Archive operation failed: {0}")]
+    Archive(String),
 }
 
 impl FlmError {

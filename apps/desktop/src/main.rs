@@ -1,4 +1,6 @@
-use std::{error::Error, time::Duration};
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+use std::{error::Error, fs::OpenOptions, sync::Mutex, time::Duration};
 
 use flm_core::{
     config::{ConfigStore, InstanceConfig},
@@ -13,13 +15,21 @@ use tracing_subscriber::EnvFilter;
 slint::include_modules!();
 
 fn main() -> Result<(), Box<dyn Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
-
     let executable = std::env::current_exe()?;
     let paths = DataPaths::resolve(&executable)?;
     paths.ensure_layout()?;
+
+    let log_file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(paths.logs.join("launcher.log"))?;
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_writer(Mutex::new(log_file))
+        .with_ansi(false)
+        .init();
 
     let store = ConfigStore::new(paths.clone());
     let settings = store.load_settings()?;

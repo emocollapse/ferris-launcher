@@ -12,5 +12,6 @@ pub mod launch;
 pub mod mojang;
 pub mod network;
 pub mod paths;
+pub mod vanilla;
 
 pub use error::{FlmError, Result};

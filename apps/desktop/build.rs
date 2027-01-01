@@ -1,7 +1,7 @@
 use std::path::Path;
 
 fn main() {
-    println!("cargo:rerun-if-changed=ui/app-window.slint");
+    println!("cargo:rerun-if-changed=ui");
     println!("cargo:rerun-if-changed=resources/ferris.ico");
 
     slint_build::compile("ui/app-window.slint")
