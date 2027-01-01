@@ -175,10 +175,10 @@ impl MojangCatalog {
 
         let _permit = self.network.acquire().await?;
         let mut request = self.network.client().get(VERSION_MANIFEST_URL);
-        if let Ok(etag) = fs::read_to_string(&etag_path).await {
-            if !etag.trim().is_empty() {
-                request = request.header(reqwest::header::IF_NONE_MATCH, etag.trim());
-            }
+        if let Ok(etag) = fs::read_to_string(&etag_path).await
+            && !etag.trim().is_empty()
+        {
+            request = request.header(reqwest::header::IF_NONE_MATCH, etag.trim());
         }
 
         let response = match request.send().await {
@@ -268,7 +268,7 @@ fn safe_cache_id(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-async fn atomic_cache_write(path: &PathBuf, bytes: &[u8]) -> Result<()> {
+async fn atomic_cache_write(path: &Path, bytes: &[u8]) -> Result<()> {
     use tokio::io::AsyncWriteExt;
     use uuid::Uuid;
 

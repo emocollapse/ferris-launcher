@@ -61,13 +61,12 @@ impl Downloader {
         context: DownloadContext,
     ) -> Result<DownloadState> {
         validate_https_url(&artifact.url)?;
-        if let Some(expected) = &artifact.expected_sha1 {
-            if artifact.destination.is_file()
-                && verify_sha1(&artifact.destination, expected).await?
-                && size_matches(&artifact.destination, artifact.expected_size).await?
-            {
-                return Ok(DownloadState::Cached);
-            }
+        if let Some(expected) = &artifact.expected_sha1
+            && artifact.destination.is_file()
+            && verify_sha1(&artifact.destination, expected).await?
+            && size_matches(&artifact.destination, artifact.expected_size).await?
+        {
+            return Ok(DownloadState::Cached);
         }
 
         let parent = artifact
@@ -133,25 +132,25 @@ impl Downloader {
         file.sync_all().await.map_err(|error| FlmError::io(&temporary, error))?;
         drop(file);
 
-        if let Some(expected) = artifact.expected_size {
-            if received != expected {
-                let _ = fs::remove_file(&temporary).await;
-                return Err(FlmError::Integrity {
-                    path: artifact.destination.clone(),
-                    reason: format!("Size mismatch: expected {expected}, received {received}"),
-                });
-            }
+        if let Some(expected) = artifact.expected_size
+            && received != expected
+        {
+            let _ = fs::remove_file(&temporary).await;
+            return Err(FlmError::Integrity {
+                path: artifact.destination.clone(),
+                reason: format!("Size mismatch: expected {expected}, received {received}"),
+            });
         }
 
         let actual_sha1 = hex::encode(hasher.finalize());
-        if let Some(expected) = &artifact.expected_sha1 {
-            if !actual_sha1.eq_ignore_ascii_case(expected) {
-                let _ = fs::remove_file(&temporary).await;
-                return Err(FlmError::Integrity {
-                    path: artifact.destination.clone(),
-                    reason: format!("SHA-1 mismatch: expected {expected}, got {actual_sha1}"),
-                });
-            }
+        if let Some(expected) = &artifact.expected_sha1
+            && !actual_sha1.eq_ignore_ascii_case(expected)
+        {
+            let _ = fs::remove_file(&temporary).await;
+            return Err(FlmError::Integrity {
+                path: artifact.destination.clone(),
+                reason: format!("SHA-1 mismatch: expected {expected}, got {actual_sha1}"),
+            });
         }
 
         if artifact.destination.exists() {

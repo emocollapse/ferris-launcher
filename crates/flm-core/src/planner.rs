@@ -176,10 +176,10 @@ fn append_argument(
     match value {
         Value::String(value) => output.push(expand_placeholders(value, substitutions)?),
         Value::Object(object) => {
-            if let Some(rules) = object.get("rules").and_then(Value::as_array) {
-                if !rules_allow(rules, features) {
-                    return Ok(());
-                }
+            if let Some(rules) = object.get("rules").and_then(Value::as_array)
+                && !rules_allow(rules, features)
+            {
+                return Ok(());
             }
             let Some(value) = object.get("value") else {
                 return Err(FlmError::InvalidInput(
@@ -223,13 +223,11 @@ fn rules_allow(rules: &[Value], features: &HashMap<String, bool>) -> bool {
         let os_matches = object.get("os").and_then(Value::as_object).is_none_or(|os| {
             os.get("name").and_then(Value::as_str).is_none_or(|name| name == "windows")
                 && os.get("arch").and_then(Value::as_str).is_none_or(|arch| {
-                    if arch.contains("64") {
-                        cfg!(target_pointer_width = "64")
-                    } else if arch.contains("86") {
-                        cfg!(target_pointer_width = "32")
-                    } else {
-                        true
-                    }
+                    let is_64_bit = arch.contains("64");
+                    let is_32_bit = arch.contains("86");
+                    (!is_64_bit && !is_32_bit)
+                        || (is_64_bit && cfg!(target_pointer_width = "64"))
+                        || (is_32_bit && cfg!(target_pointer_width = "32"))
                 })
                 && os.get("version").and_then(Value::as_str).is_none_or(|pattern| {
                     Regex::new(pattern).is_ok_and(|regex| regex.is_match("10.0"))

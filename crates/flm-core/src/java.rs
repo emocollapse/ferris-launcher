@@ -34,6 +34,14 @@ pub struct JavaManager {
     managed_root: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RuntimeArchiveRequest<'a> {
+    url: &'a str,
+    destination: &'a Path,
+    expected_size: u64,
+    expected_sha256: &'a str,
+}
+
 #[derive(Debug, Deserialize)]
 struct AdoptiumAsset {
     release_name: String,
@@ -167,11 +175,11 @@ impl JavaManager {
         let java = destination.join("bin").join("java.exe");
         if javaw.is_file() || java.is_file() {
             let probe = if java.is_file() { &java } else { &javaw };
-            if let Ok(mut installed) = self.inspect(probe) {
-                if installed.major_version == required_major {
-                    installed.is_managed = true;
-                    return Ok(installed);
-                }
+            if let Ok(mut installed) = self.inspect(probe)
+                && installed.major_version == required_major
+            {
+                installed.is_managed = true;
+                return Ok(installed);
             }
             fs::remove_dir_all(&destination)
                 .await
@@ -187,10 +195,12 @@ impl JavaManager {
         let download = self
             .download_runtime_archive(
                 network,
-                &asset.binary.download.link,
-                &archive_path,
-                asset.binary.download.size,
-                &asset.binary.download.checksum,
+                RuntimeArchiveRequest {
+                    url: &asset.binary.download.link,
+                    destination: &archive_path,
+                    expected_size: asset.binary.download.size,
+                    expected_sha256: &asset.binary.download.checksum,
+                },
                 cancellation.clone(),
                 progress,
             )
@@ -257,26 +267,23 @@ impl JavaManager {
     async fn download_runtime_archive(
         &self,
         network: &NetworkClient,
-        url: &str,
-        destination: &Path,
-        expected_size: u64,
-        expected_sha256: &str,
+        request: RuntimeArchiveRequest<'_>,
         cancellation: CancellationToken,
         progress: Option<mpsc::UnboundedSender<DownloadProgress>>,
     ) -> Result<()> {
         let response = tokio::select! {
             _ = cancellation.cancelled() => return Err(FlmError::Cancelled),
-            response = network.client().get(url).send() => response?,
+            response = network.client().get(request.url).send() => response?,
         };
         let response = response.error_for_status()?;
-        let total = response.content_length().unwrap_or(expected_size);
+        let total = response.content_length().unwrap_or(request.expected_size);
         let mut stream = response.bytes_stream();
         let mut file = OpenOptions::new()
             .create_new(true)
             .write(true)
-            .open(destination)
+            .open(request.destination)
             .await
-            .map_err(|error| FlmError::io(destination, error))?;
+            .map_err(|error| FlmError::io(request.destination, error))?;
         let mut hasher = Sha256::new();
         let mut received = 0_u64;
 
@@ -284,7 +291,7 @@ impl JavaManager {
             let next = tokio::select! {
                 _ = cancellation.cancelled() => {
                     drop(file);
-                    let _ = fs::remove_file(destination).await;
+                    let _ = fs::remove_file(request.destination).await;
                     return Err(FlmError::Cancelled);
                 }
                 chunk = stream.next() => chunk,
@@ -296,20 +303,20 @@ impl JavaManager {
                 Ok(chunk) => chunk,
                 Err(error) => {
                     drop(file);
-                    let _ = fs::remove_file(destination).await;
+                    let _ = fs::remove_file(request.destination).await;
                     return Err(FlmError::Http(error));
                 }
             };
             hasher.update(&chunk);
             if let Err(error) = file.write_all(&chunk).await {
                 drop(file);
-                let _ = fs::remove_file(destination).await;
-                return Err(FlmError::io(destination, error));
+                let _ = fs::remove_file(request.destination).await;
+                return Err(FlmError::io(request.destination, error));
             }
             received += chunk.len() as u64;
             if let Some(sender) = &progress {
                 let _ = sender.send(DownloadProgress {
-                    destination: destination.to_path_buf(),
+                    destination: request.destination.to_path_buf(),
                     received_bytes: received,
                     expected_bytes: Some(total),
                 });
@@ -318,14 +325,14 @@ impl JavaManager {
 
         if let Err(error) = file.sync_all().await {
             drop(file);
-            let _ = fs::remove_file(destination).await;
-            return Err(FlmError::io(destination, error));
+            let _ = fs::remove_file(request.destination).await;
+            return Err(FlmError::io(request.destination, error));
         }
         drop(file);
 
         let actual = hex::encode(hasher.finalize());
         if received != expected_size || !actual.eq_ignore_ascii_case(expected_sha256) {
-            let _ = fs::remove_file(destination).await;
+            let _ = fs::remove_file(request.destination).await;
             return Err(FlmError::Integrity {
                 path: destination.to_path_buf(),
                 reason: format!(

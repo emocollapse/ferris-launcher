@@ -161,17 +161,16 @@ impl VanillaInstaller {
                 add_library_artifact(&mut artifacts, &mut records, destination, artifact)?;
             }
 
-            if let Some(classifier) = native_classifier(library) {
-                if let Some(artifact) = downloads
+            if let Some(classifier) = native_classifier(library)
+                && let Some(artifact) = downloads
                     .classifiers
                     .as_ref()
                     .and_then(|classifiers| classifiers.get(&classifier))
-                {
-                    let relative = safe_relative_path(&artifact.path)?;
-                    let destination = self.paths.libraries.join(relative);
-                    native_archives.push(destination.clone());
-                    add_library_artifact(&mut artifacts, &mut records, destination, artifact)?;
-                }
+            {
+                let relative = safe_relative_path(&artifact.path)?;
+                let destination = self.paths.libraries.join(relative);
+                native_archives.push(destination.clone());
+                add_library_artifact(&mut artifacts, &mut records, destination, artifact)?;
             }
         }
 
