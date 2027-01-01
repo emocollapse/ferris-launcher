@@ -520,6 +520,8 @@ mod tests {
         fs::write(game.join("saves/world/level.dat"), b"world").expect("save");
         fs::write(game.join("config/mods.toml"), b"configuration").expect("config");
         fs::write(game.join("logs/latest.log"), b"log").expect("log");
+        fs::write(game.join("saves/session.lock"), b"lock").expect("session lock");
+        fs::write(game.join("saves/.incomplete.tmp"), b"temporary").expect("temporary file");
         fs::create_dir_all(game.join("crash-reports")).expect("crash reports");
         fs::write(game.join("crash-reports/crash.txt"), b"crash").expect("crash report");
         fs::write(game.join("options.txt"), b"options").expect("options");
@@ -545,6 +547,8 @@ mod tests {
         assert_eq!(fs::read(cloned_game.join("saves/world/level.dat")).expect("cloned save"), b"world");
         assert_eq!(fs::read(cloned_game.join("config/mods.toml")).expect("cloned config"), b"configuration");
         assert_eq!(fs::read(cloned_game.join("options.txt")).expect("cloned options"), b"options");
+        assert!(!cloned_game.join("saves/session.lock").exists());
+        assert!(!cloned_game.join("saves/.incomplete.tmp").exists());
         assert!(!cloned_game.join("logs").exists());
         assert!(!cloned_game.join("crash-reports").exists());
     }
