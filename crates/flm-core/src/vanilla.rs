@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{self as std_fs, File},
     io,
     path::{Component, Path, PathBuf},
@@ -15,7 +15,7 @@ use zip::ZipArchive;
 use crate::{
     FlmError, Result,
     downloader::{DownloadArtifact, DownloadContext, DownloadProgress, Downloader},
-    mojang::{AssetIndex, Library, LibraryArtifact, MojangCatalog, VersionDetails},
+    mojang::{Library, LibraryArtifact, MojangCatalog},
     paths::DataPaths,
 };
 

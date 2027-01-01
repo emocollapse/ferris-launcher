@@ -144,7 +144,7 @@ pub struct VersionArguments {
     pub jvm: Option<Vec<serde_json::Value>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MojangCatalog {
     network: NetworkClient,
     cache_dir: PathBuf,
