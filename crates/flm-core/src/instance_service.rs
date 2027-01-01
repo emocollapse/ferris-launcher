@@ -187,14 +187,9 @@ impl InstanceService {
         let deleted_root = self.paths.backups.join("deleted-instances");
         fs::create_dir_all(&deleted_root).map_err(|error| FlmError::io(&deleted_root, error))?;
 
-        let backup_path = deleted_root.join(format!(
-            "{}-{}-{}",
-            id,
-            unix_time(),
-            Uuid::new_v4().simple()
-        ));
-        fs::rename(&source, &backup_path)
-            .map_err(|error| FlmError::io(&backup_path, error))?;
+        let backup_path =
+            deleted_root.join(format!("{}-{}-{}", id, unix_time(), Uuid::new_v4().simple()));
+        fs::rename(&source, &backup_path).map_err(|error| FlmError::io(&backup_path, error))?;
 
         let mut game_files_removed = false;
         let mut warning = None;
@@ -243,9 +238,7 @@ impl InstanceService {
                 "Stage 2 repair currently supports Vanilla profiles only".into(),
             ));
         }
-        installer
-            .install(&instance.game_version_id, allow_network, cancellation, progress)
-            .await
+        installer.install(&instance.game_version_id, allow_network, cancellation, progress).await
     }
 
     pub fn open_instance_folder(&self, id: InstanceId) -> Result<PathBuf> {
@@ -268,8 +261,7 @@ impl InstanceService {
 
     fn resolve_instance_dir(&self, id: InstanceId) -> Result<PathBuf> {
         let path = self.instance_path(id);
-        let metadata =
-            fs::symlink_metadata(&path).map_err(|error| FlmError::io(&path, error))?;
+        let metadata = fs::symlink_metadata(&path).map_err(|error| FlmError::io(&path, error))?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
             return Err(FlmError::Integrity {
                 path,
@@ -277,10 +269,9 @@ impl InstanceService {
             });
         }
 
-        let canonical_root =
-            fs::canonicalize(&self.paths.instances).map_err(|error| FlmError::io(&self.paths.instances, error))?;
-        let canonical_path =
-            fs::canonicalize(&path).map_err(|error| FlmError::io(&path, error))?;
+        let canonical_root = fs::canonicalize(&self.paths.instances)
+            .map_err(|error| FlmError::io(&self.paths.instances, error))?;
+        let canonical_path = fs::canonicalize(&path).map_err(|error| FlmError::io(&path, error))?;
         if !canonical_path.starts_with(&canonical_root) {
             return Err(FlmError::Integrity {
                 path,
@@ -347,8 +338,7 @@ fn copy_selected_game_data(
 }
 
 fn copy_tree_without_links(source: &Path, destination: &Path, source_root: &Path) -> Result<()> {
-    let metadata =
-        fs::symlink_metadata(source).map_err(|error| FlmError::io(source, error))?;
+    let metadata = fs::symlink_metadata(source).map_err(|error| FlmError::io(source, error))?;
     if metadata.file_type().is_symlink() {
         return Err(FlmError::Integrity {
             path: source.to_path_buf(),
@@ -356,8 +346,7 @@ fn copy_tree_without_links(source: &Path, destination: &Path, source_root: &Path
         });
     }
 
-    let canonical =
-        fs::canonicalize(source).map_err(|error| FlmError::io(source, error))?;
+    let canonical = fs::canonicalize(source).map_err(|error| FlmError::io(source, error))?;
     if !canonical.starts_with(source_root) {
         return Err(FlmError::Integrity {
             path: source.to_path_buf(),
@@ -434,12 +423,7 @@ fn unix_time() -> u64 {
 #[cfg(windows)]
 fn open_with_shell(path: &Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::{
-        UI::{
-            Shell::ShellExecuteW,
-            WindowsAndMessaging::SW_SHOWNORMAL,
-        },
-    };
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
     let operation = "open".encode_utf16().chain(Some(0)).collect::<Vec<_>>();
     let target = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
@@ -472,13 +456,14 @@ fn open_with_shell(path: &Path) -> Result<()> {
     #[cfg(not(any(unix, target_os = "macos")))]
     let command = {
         let _ = path;
-        return Err(FlmError::Process("Opening folders is only supported on Windows, macOS and Linux".into()));
+        return Err(FlmError::Process(
+            "Opening folders is only supported on Windows, macOS and Linux".into(),
+        ));
     };
 
-    std::process::Command::new(command)
-        .arg(path)
-        .spawn()
-        .map_err(|error| FlmError::Process(format!("Unable to open {}: {error}", path.display())))?;
+    std::process::Command::new(command).arg(path).spawn().map_err(|error| {
+        FlmError::Process(format!("Unable to open {}: {error}", path.display()))
+    })?;
     Ok(())
 }
 
@@ -544,8 +529,14 @@ mod tests {
         assert_eq!(clone.display_name, "Clone");
         assert_eq!(clone.last_played_at, None);
         let cloned_game = service.game_path(clone.id);
-        assert_eq!(fs::read(cloned_game.join("saves/world/level.dat")).expect("cloned save"), b"world");
-        assert_eq!(fs::read(cloned_game.join("config/mods.toml")).expect("cloned config"), b"configuration");
+        assert_eq!(
+            fs::read(cloned_game.join("saves/world/level.dat")).expect("cloned save"),
+            b"world"
+        );
+        assert_eq!(
+            fs::read(cloned_game.join("config/mods.toml")).expect("cloned config"),
+            b"configuration"
+        );
         assert_eq!(fs::read(cloned_game.join("options.txt")).expect("cloned options"), b"options");
         assert!(!cloned_game.join("saves/session.lock").exists());
         assert!(!cloned_game.join("saves/.incomplete.tmp").exists());
@@ -560,9 +551,8 @@ mod tests {
         let game = service.game_path(source.id);
         fs::create_dir_all(game.join("saves")).expect("saves");
         fs::write(game.join("saves/world.dat"), b"world").expect("world");
-        let clone = service
-            .clone_instance(source.id, "Clone", CloneOptions::default())
-            .expect("clone");
+        let clone =
+            service.clone_instance(source.id, "Clone", CloneOptions::default()).expect("clone");
         assert!(!service.game_path(clone.id).join("saves").exists());
         assert!(!service.instance_path(clone.id).join("runtime").exists());
         assert!(!service.instance_path(clone.id).join("cache").exists());
@@ -578,9 +568,8 @@ mod tests {
         fs::create_dir_all(&service.paths.assets).expect("assets");
         fs::write(service.paths.assets.join("shared-object"), b"shared").expect("shared object");
 
-        let deleted = service
-            .delete_instance(instance.id, DeleteOptions::default())
-            .expect("delete");
+        let deleted =
+            service.delete_instance(instance.id, DeleteOptions::default()).expect("delete");
         assert!(!service.instance_path(instance.id).exists());
         assert!(deleted.backup_path.join("instance.toml").is_file());
         assert!(deleted.backup_path.join("game/user.dat").is_file());

@@ -188,7 +188,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Ok(lock) => lock,
                     Err(error) => {
                         if let Some(app) = weak.upgrade() {
-                            app.set_status_line(format!("Profile created but cannot be locked: {error}").into());
+                            app.set_status_line(
+                                format!("Profile created but cannot be locked: {error}").into(),
+                            );
                         }
                         return;
                     }
@@ -413,8 +415,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(app) = weak.upgrade() {
                     match result {
-                        Ok(path) => app.set_status_line(format!("Opened {}", DataPaths::display_path(&path)).into()),
-                        Err(error) => app.set_status_line(format!("Cannot open profile folder: {error}").into()),
+                        Ok(path) => app.set_status_line(
+                            format!("Opened {}", DataPaths::display_path(&path)).into(),
+                        ),
+                        Err(error) => app
+                            .set_status_line(format!("Cannot open profile folder: {error}").into()),
                     }
                 }
             });
@@ -450,7 +455,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 app.set_console_text(verification_details(&report).into());
                             }
                         }
-                        Err(error) => app.set_status_line(format!("Verification failed: {error}").into()),
+                        Err(error) => {
+                            app.set_status_line(format!("Verification failed: {error}").into())
+                        }
                     }
                 }
             });
@@ -525,7 +532,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let message = match result {
                 Ok(summary) => format!(
                     "Repair complete for {} · downloaded {}, reused {}, assets {}",
-                    summary.installed.version_id, summary.downloaded, summary.reused, summary.assets
+                    summary.installed.version_id,
+                    summary.downloaded,
+                    summary.reused,
+                    summary.assets
                 ),
                 Err(error) => format!("Repair failed: {error}"),
             };
@@ -591,7 +601,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if let Some(app) = weak.upgrade() {
                     match result {
                         Ok(()) => app.set_status_line("Opened crash log".into()),
-                        Err(error) => app.set_status_line(format!("Cannot open crash log: {error}").into()),
+                        Err(error) => {
+                            app.set_status_line(format!("Cannot open crash log: {error}").into())
+                        }
                     }
                 }
             });
@@ -648,7 +660,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             app.set_crash_log_path("".into());
         }
 
-        let log_path = launch_instances.game_path(instance_id).join("logs").join("ferris-console.log");
+        let log_path =
+            launch_instances.game_path(instance_id).join("logs").join("ferris-console.log");
         let weak = weak.clone();
         let store = launch_store.clone();
         let installer = launch_installer.clone();
@@ -895,10 +908,9 @@ async fn supervise_game_process(
 
     let log_path_display = DataPaths::display_path(&log_path);
     let (message, crash_summary) = match status {
-        Ok(status) if status.success() => (
-            format!("Minecraft exited normally · PID {pid}"),
-            String::new(),
-        ),
+        Ok(status) if status.success() => {
+            (format!("Minecraft exited normally · PID {pid}"), String::new())
+        }
         Ok(status) => {
             let code = status.code().map_or_else(|| "unknown".into(), |code| code.to_string());
             (
