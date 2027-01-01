@@ -485,22 +485,16 @@ mod tests {
     #[test]
     fn settings_reject_inconsistent_memory_limits() {
         let (_temp, store) = store();
-        let settings = Settings {
-            minimum_memory_mb: 8192,
-            maximum_memory_mb: 4096,
-            ..Settings::default()
-        };
+        let settings =
+            Settings { minimum_memory_mb: 8192, maximum_memory_mb: 4096, ..Settings::default() };
         assert!(store.save_settings(&settings).is_err());
     }
 
     #[test]
     fn invalid_memory_settings_are_quarantined_and_recovered() {
         let (_temp, store) = store();
-        let settings = Settings {
-            minimum_memory_mb: 8192,
-            maximum_memory_mb: 4096,
-            ..Settings::default()
-        };
+        let settings =
+            Settings { minimum_memory_mb: 8192, maximum_memory_mb: 4096, ..Settings::default() };
         let contents = toml::to_string(&settings).expect("serialize settings");
         fs::write(store.settings_path(), contents).expect("write invalid settings");
 
