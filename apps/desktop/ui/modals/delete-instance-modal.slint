@@ -1,0 +1,78 @@
+import { Button } from "std-widgets.slint";
+
+export component DeleteInstanceModal inherits Rectangle {
+    in property <string> profile_name: "";
+    in property <string> profile_path: "";
+    in-out property <bool> remove_game_files: false;
+    callback accepted(bool);
+    callback dismissed();
+
+    width: 520px;
+    height: 390px;
+    background: #151d29;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: #344356;
+
+    VerticalLayout {
+        padding: 22px;
+        spacing: 12px;
+        Text {
+            text: "Delete instance";
+            color: #f2f4f8;
+            font-size: 21px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Profile: " + root.profile_name;
+            color: #f2f4f8;
+            font-size: 13px;
+            font-weight: 700;
+        }
+        Text {
+            text: "The following profile directory will be moved to the recovery backup:";
+            color: #aab5c3;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.profile_path;
+            color: #e0b48d;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Shared assets, libraries, versions and runtimes are never deleted.";
+            color: #8995a5;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        Button {
+            text: root.remove_game_files
+                ? "[x] Also permanently remove this profile's game directory"
+                : "[ ] Keep game directory in recovery backup";
+            clicked => { root.remove_game_files = !root.remove_game_files; }
+        }
+        Text {
+            text: root.remove_game_files
+                ? "The game directory will be removed after the profile is archived. This part cannot be undone."
+                : "Profile metadata and game files will be archived and can be restored manually.";
+            color: root.remove_game_files ? #e0a17e : #9ba8b8;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                text: "Cancel";
+                clicked => { root.dismissed(); }
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Button {
+                text: "Confirm delete";
+                clicked => { root.accepted(root.remove_game_files); }
+            }
+        }
+    }
+}

@@ -53,6 +53,30 @@ pub struct InstallSummary {
     pub assets: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct ArtifactIssue {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerificationReport {
+    pub version_id: String,
+    pub expected_artifacts: usize,
+    pub valid_artifacts: usize,
+    pub issues: Vec<ArtifactIssue>,
+}
+
+impl VerificationReport {
+    pub fn is_valid(&self) -> bool {
+        self.issues.is_empty()
+    }
+
+    pub fn invalid_artifacts(&self) -> usize {
+        self.issues.len()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct AssetIndexDocument {
     objects: HashMap<String, AssetObject>,
@@ -366,36 +390,85 @@ impl VanillaInstaller {
         Ok(installed)
     }
 
-    pub async fn verify_installed(&self, version_id: &str) -> Result<InstalledVersion> {
+    pub async fn inspect_installed(&self, version_id: &str) -> Result<VerificationReport> {
         let installed = self.load_installed(version_id).await?;
+        let mut valid_artifacts = 0;
+        let mut issues = Vec::new();
+
         for artifact in &installed.artifacts {
-            let metadata = fs::metadata(&artifact.path)
-                .await
-                .map_err(|error| FlmError::io(&artifact.path, error))?;
+            let metadata = match fs::metadata(&artifact.path).await {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    issues.push(ArtifactIssue {
+                        path: artifact.path.clone(),
+                        reason: "Required artifact is missing".into(),
+                    });
+                    continue;
+                }
+                Err(error) => {
+                    issues.push(ArtifactIssue {
+                        path: artifact.path.clone(),
+                        reason: format!("Cannot inspect artifact: {error}"),
+                    });
+                    continue;
+                }
+            };
+
             if metadata.len() != artifact.size {
-                return Err(FlmError::Integrity {
+                issues.push(ArtifactIssue {
                     path: artifact.path.clone(),
                     reason: format!(
-                        "Cached artifact size changed: expected {}, got {}",
+                        "Size mismatch: expected {}, got {}",
                         artifact.size,
                         metadata.len()
                     ),
                 });
+                continue;
             }
-            if !crate::downloader::verify_sha1(&artifact.path, &artifact.sha1).await? {
-                return Err(FlmError::Integrity {
+
+            match crate::downloader::verify_sha1(&artifact.path, &artifact.sha1).await {
+                Ok(true) => valid_artifacts += 1,
+                Ok(false) => issues.push(ArtifactIssue {
                     path: artifact.path.clone(),
-                    reason: format!("Cached artifact failed SHA-1 validation ({})", artifact.sha1),
-                });
+                    reason: format!("SHA-1 mismatch (expected {})", artifact.sha1),
+                }),
+                Err(error) => issues.push(ArtifactIssue {
+                    path: artifact.path.clone(),
+                    reason: format!("Cannot hash artifact: {error}"),
+                }),
             }
         }
-        if !installed.client_jar.is_file() || !installed.natives_directory.is_dir() {
-            return Err(FlmError::Integrity {
+
+        if !installed.client_jar.is_file() {
+            issues.push(ArtifactIssue {
                 path: installed.client_jar.clone(),
-                reason: "Installed version is missing its client jar or natives directory".into(),
+                reason: "Minecraft client JAR is missing".into(),
             });
         }
-        Ok(installed)
+        if !installed.natives_directory.is_dir() {
+            issues.push(ArtifactIssue {
+                path: installed.natives_directory.clone(),
+                reason: "Extracted native libraries directory is missing".into(),
+            });
+        }
+
+        Ok(VerificationReport {
+            version_id: installed.version_id,
+            expected_artifacts: installed.artifacts.len(),
+            valid_artifacts,
+            issues,
+        })
+    }
+
+    pub async fn verify_installed(&self, version_id: &str) -> Result<InstalledVersion> {
+        let report = self.inspect_installed(version_id).await?;
+        if let Some(issue) = report.issues.first() {
+            return Err(FlmError::Integrity {
+                path: issue.path.clone(),
+                reason: issue.reason.clone(),
+            });
+        }
+        self.load_installed(version_id).await
     }
 }
 

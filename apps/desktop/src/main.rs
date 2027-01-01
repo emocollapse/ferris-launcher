@@ -3,6 +3,8 @@
 use std::{
     error::Error,
     fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -10,13 +12,14 @@ use std::{
 use flm_core::{
     config::{ConfigStore, InstanceConfig},
     downloader::{DownloadProgress, Downloader},
+    instance_service::{CloneOptions, DeleteOptions, InstanceLock, InstanceService},
     java::JavaManager,
     launch::{GameProcess, OutputStream, ProcessOutput, terminate_process_tree},
     mojang::MojangCatalog,
     network::NetworkClient,
     paths::{DataMode, DataPaths},
     planner::{LaunchPlanner, OfflineIdentity},
-    vanilla::VanillaInstaller,
+    vanilla::{VanillaInstaller, VerificationReport},
 };
 use slint::{ModelRc, SharedString, VecModel, Weak};
 use tokio::{runtime::Builder, sync::mpsc};
@@ -42,6 +45,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .init();
 
     let store = ConfigStore::new(paths.clone());
+    let instance_service = InstanceService::new(paths.clone(), store.clone());
     let settings = store.load_settings()?;
     let offline_mode = settings.offline_mode;
     let identity = OfflineIdentity {
@@ -70,6 +74,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .into(),
     );
     app.set_instances(instance_rows(store.load_instances()?));
+    app.set_crash_summary("".into());
+    app.set_crash_log_path("".into());
     app.set_game_running(false);
     app.set_installing(false);
     app.set_console_text("Ferris Launcher process console\n".into());
@@ -161,6 +167,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let weak = app.as_weak();
     let create_store = store.clone();
     let create_installer = installer.clone();
+    let create_instances = instance_service.clone();
     let create_allow_network = !offline_mode;
     let create_handle = runtime.handle().clone();
     let create_cancel = install_cancellation.clone();
@@ -177,6 +184,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let game_version = version.to_string();
         match create_store.create_instance(&display_name, &game_version, 4096) {
             Ok(instance) => {
+                let profile_lock = match create_instances.lock_instance(instance.id) {
+                    Ok(lock) => lock,
+                    Err(error) => {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_status_line(
+                                format!("Profile created but cannot be locked: {error}").into(),
+                            );
+                        }
+                        return;
+                    }
+                };
                 let instances = create_store.load_instances().unwrap_or_else(|error| {
                     tracing::error!(error = %error, "Cannot reload instance list");
                     vec![instance.clone()]
@@ -199,6 +217,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let weak = weak.clone();
                 let cancellation_state = create_cancel.clone();
                 create_handle.spawn(async move {
+                    let _profile_lock = profile_lock;
                     let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
                     let install_future = installer.install(
                         &game_version,
@@ -262,6 +281,336 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let weak = app.as_weak();
+    let manage_store = store.clone();
+    let manage_service = instance_service.clone();
+    app.on_manage_instance(move |instance_id| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        match manage_store.load_instance(id) {
+            Ok(instance) => {
+                let path = manage_service.instance_path(id);
+                if let Some(app) = weak.upgrade() {
+                    app.set_selected_instance_id(id.to_string().into());
+                    app.set_selected_instance_name(instance.display_name.into());
+                    app.set_selected_instance_path(DataPaths::display_path(&path).into());
+                    app.set_manage_dialog_open(true);
+                }
+            }
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Cannot open profile manager: {error}").into());
+                }
+            }
+        }
+    });
+
+    let weak = app.as_weak();
+    let rename_service = instance_service.clone();
+    let rename_store = store.clone();
+    let rename_handle = runtime.handle().clone();
+    app.on_rename_instance(move |instance_id, new_name| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        let service = rename_service.clone();
+        let store = rename_store.clone();
+        let weak = weak.clone();
+        let name = new_name.to_string();
+        rename_handle.spawn_blocking(move || {
+            let result = service.rename(id, &name);
+            let instances = store.load_instances();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(instance) => {
+                            app.set_selected_instance_name(instance.display_name.into());
+                            match instances {
+                                Ok(instances) => app.set_instances(instance_rows(instances)),
+                                Err(error) => tracing::warn!(error = %error, "Cannot refresh instances after rename"),
+                            }
+                            app.set_status_line("Profile name updated".into());
+                        }
+                        Err(error) => app.set_status_line(format!("Rename failed: {error}").into()),
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
+    let clone_service = instance_service.clone();
+    let clone_store = store.clone();
+    let clone_handle = runtime.handle().clone();
+    app.on_clone_instance(move |instance_id, new_name, saves, config, resourcepacks, shaderpacks, options| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        let service = clone_service.clone();
+        let store = clone_store.clone();
+        let weak = weak.clone();
+        let name = new_name.to_string();
+        let options = CloneOptions {
+            copy_saves: saves,
+            copy_config: config,
+            copy_resourcepacks: resourcepacks,
+            copy_shaderpacks: shaderpacks,
+            copy_options: options,
+        };
+        clone_handle.spawn_blocking(move || {
+            let result = service.clone_instance(id, &name, options);
+            let instances = store.load_instances();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(instance) => {
+                            app.set_instances(instances.map(instance_rows).unwrap_or_else(|error| {
+                                tracing::warn!(error = %error, "Cannot refresh profiles after clone");
+                                app.get_instances()
+                            }));
+                            app.set_status_line(format!("Cloned profile as {} · {}", instance.display_name, instance.id).into());
+                        }
+                        Err(error) => app.set_status_line(format!("Clone failed: {error}").into()),
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
+    let folder_service = instance_service.clone();
+    let folder_handle = runtime.handle().clone();
+    app.on_open_instance_folder(move |instance_id| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        let service = folder_service.clone();
+        let weak = weak.clone();
+        folder_handle.spawn_blocking(move || {
+            let result = service.open_instance_folder(id);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(path) => app.set_status_line(
+                            format!("Opened {}", DataPaths::display_path(&path)).into(),
+                        ),
+                        Err(error) => app
+                            .set_status_line(format!("Cannot open profile folder: {error}").into()),
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
+    let verify_service = instance_service.clone();
+    let verify_installer = installer.clone();
+    let verify_handle = runtime.handle().clone();
+    app.on_verify_instance(move |instance_id| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        let service = verify_service.clone();
+        let installer = verify_installer.clone();
+        let weak = weak.clone();
+        verify_handle.spawn(async move {
+            let result = service.verify_vanilla(id, &installer).await;
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(report) => {
+                            app.set_status_line(verification_summary(&report).into());
+                            if !report.is_valid() {
+                                app.set_active_page("Console".into());
+                                app.set_console_text(verification_details(&report).into());
+                            }
+                        }
+                        Err(error) => {
+                            app.set_status_line(format!("Verification failed: {error}").into())
+                        }
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
+    let repair_service = instance_service.clone();
+    let repair_installer = installer.clone();
+    let repair_handle = runtime.handle().clone();
+    let repair_cancel = install_cancellation.clone();
+    app.on_repair_instance(move |instance_id| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        let cancellation = CancellationToken::new();
+        {
+            let Ok(mut current) = repair_cancel.lock() else {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line("Operation state is unavailable".into());
+                }
+                return;
+            };
+            if current.is_some() {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line("Another installation or repair is already running".into());
+                }
+                return;
+            }
+            *current = Some(cancellation.clone());
+        }
+        if let Some(app) = weak.upgrade() {
+            app.set_installing(true);
+            app.set_status_line("Preparing Vanilla repair…".into());
+        }
+        let service = repair_service.clone();
+        let installer = repair_installer.clone();
+        let weak = weak.clone();
+        let cancellation_state = repair_cancel.clone();
+        let allow_network = !offline_mode;
+        repair_handle.spawn(async move {
+            let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
+            let repair = service.repair_vanilla(
+                id,
+                &installer,
+                allow_network,
+                cancellation.clone(),
+                Some(progress_tx),
+            );
+            tokio::pin!(repair);
+            let mut progress_open = true;
+            let result = loop {
+                tokio::select! {
+                    result = &mut repair => break result,
+                    progress = progress_rx.recv(), if progress_open => {
+                        match progress {
+                            Some(progress) => publish_download_progress(weak.clone(), progress),
+                            None => progress_open = false,
+                        }
+                    }
+                }
+            };
+            if let Ok(mut current) = cancellation_state.lock() {
+                current.take();
+            }
+            let message = match result {
+                Ok(summary) => format!(
+                    "Repair complete for {} · downloaded {}, reused {}, assets {}",
+                    summary.installed.version_id,
+                    summary.downloaded,
+                    summary.reused,
+                    summary.assets
+                ),
+                Err(error) => format!("Repair failed: {error}"),
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    app.set_installing(false);
+                    app.set_status_line(message.into());
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
+    let delete_service = instance_service.clone();
+    let delete_store = store.clone();
+    let delete_handle = runtime.handle().clone();
+    app.on_delete_instance(move |instance_id, remove_game_files| {
+        let id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid profile ID: {error}").into());
+                }
+                return;
+            }
+        };
+        let service = delete_service.clone();
+        let store = delete_store.clone();
+        let weak = weak.clone();
+        delete_handle.spawn_blocking(move || {
+            let result = service.delete_instance(id, DeleteOptions { remove_game_files });
+            let instances = store.load_instances();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(deleted) => {
+                            match instances {
+                                Ok(instances) => app.set_instances(instance_rows(instances)),
+                                Err(error) => tracing::warn!(error = %error, "Cannot reload profiles after deletion"),
+                            }
+                            let status = deleted.warning.unwrap_or_else(|| {
+                                format!("Profile archived at {}", DataPaths::display_path(&deleted.backup_path))
+                            });
+                            app.set_status_line(status.into());
+                        }
+                        Err(error) => app.set_status_line(format!("Delete failed: {error}").into()),
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
+    let crash_service = instance_service.clone();
+    let crash_handle = runtime.handle().clone();
+    app.on_open_crash_log(move |path| {
+        let service = crash_service.clone();
+        let path = PathBuf::from(path.as_str());
+        let weak = weak.clone();
+        crash_handle.spawn_blocking(move || {
+            let result = service.open_path(&path);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(()) => app.set_status_line("Opened crash log".into()),
+                        Err(error) => {
+                            app.set_status_line(format!("Cannot open crash log: {error}").into())
+                        }
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
     app.on_navigate(move |page| {
         if let Some(app) = weak.upgrade() {
             app.set_active_page(page);
@@ -271,6 +620,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let weak = app.as_weak();
     let launch_store = store.clone();
     let launch_history_store = store.clone();
+    let launch_instances = instance_service.clone();
     let launch_installer = installer.clone();
     let launch_catalog = catalog.clone();
     let launch_network = network.clone();
@@ -296,7 +646,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             return;
         }
+        let profile_lock = match launch_instances.lock_instance(instance_id) {
+            Ok(lock) => lock,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Profile is busy: {error}").into());
+                }
+                return;
+            }
+        };
+        if let Some(app) = weak.upgrade() {
+            app.set_crash_summary("".into());
+            app.set_crash_log_path("".into());
+        }
 
+        let log_path =
+            launch_instances.game_path(instance_id).join("logs").join("ferris-console.log");
         let weak = weak.clone();
         let store = launch_store.clone();
         let installer = launch_installer.clone();
@@ -309,6 +674,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let history_store = launch_history_store.clone();
         let history_id = instance_id;
         launch_handle.spawn(async move {
+            let profile_lock = profile_lock;
             let planned = async {
                 let instance = store.load_instance(instance_id)?;
                 let installed = match installer.verify_installed(&instance.game_version_id).await {
@@ -394,7 +760,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                     });
-                    tokio::spawn(supervise_game_process(process, output_rx, weak, active_pid));
+                    tokio::spawn(supervise_game_process(
+                        process,
+                        output_rx,
+                        weak,
+                        active_pid,
+                        log_path,
+                        profile_lock,
+                    ));
                 }
                 Err(error) => {
                     let _ = slint::invoke_from_event_loop(move || {
@@ -488,38 +861,93 @@ async fn supervise_game_process(
     mut output_rx: mpsc::UnboundedReceiver<ProcessOutput>,
     weak: Weak<AppWindow>,
     active_pid: Arc<Mutex<Option<u32>>>,
+    log_path: PathBuf,
+    _profile_lock: InstanceLock,
 ) {
     let pid = process.pid;
-    let mut output_open = true;
+    if let Some(parent) = log_path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        tracing::warn!(path = %parent.display(), error = %error, "Cannot create game log directory");
+    }
+    let mut log_file = match OpenOptions::new().create(true).append(true).open(&log_path) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            tracing::warn!(path = %log_path.display(), error = %error, "Cannot open game process log");
+            None
+        }
+    };
+
     let wait = process.wait();
     tokio::pin!(wait);
     let status = loop {
         tokio::select! {
-            output = output_rx.recv(), if output_open => {
+            output = output_rx.recv() => {
                 match output {
-                    Some(output) => publish_process_output(weak.clone(), output),
-                    None => output_open = false,
+                    Some(output) => {
+                        write_process_log(&mut log_file, &output);
+                        publish_process_output(weak.clone(), output);
+                    }
+                    None => break wait.await,
                 }
             }
             status = &mut wait => break status,
         }
     };
 
+    while let Some(output) = output_rx.recv().await {
+        write_process_log(&mut log_file, &output);
+        publish_process_output(weak.clone(), output);
+    }
+
     if let Ok(mut active) = active_pid.lock()
         && *active == Some(pid)
     {
         *active = None;
     }
-    let message = match status {
-        Ok(status) => format!("Minecraft exited · PID {pid} · {status}"),
-        Err(error) => format!("Unable to wait for Minecraft PID {pid}: {error}"),
+
+    let log_path_display = DataPaths::display_path(&log_path);
+    let (message, crash_summary) = match status {
+        Ok(status) if status.success() => {
+            (format!("Minecraft exited normally · PID {pid}"), String::new())
+        }
+        Ok(status) => {
+            let code = status.code().map_or_else(|| "unknown".into(), |code| code.to_string());
+            (
+                format!("Minecraft exited with code {code} · log: {log_path_display}"),
+                format!("Process exit code: {code}"),
+            )
+        }
+        Err(error) => (
+            format!("Unable to wait for Minecraft PID {pid}: {error}"),
+            format!("Process supervision failed: {error}"),
+        ),
     };
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(app) = weak.upgrade() {
             app.set_game_running(false);
+            app.set_crash_summary(crash_summary.into());
+            app.set_crash_log_path(log_path_display.into());
+            if !app.get_crash_summary().is_empty() {
+                app.set_active_page("Console".into());
+            }
             app.set_status_line(message.into());
         }
     });
+}
+
+fn write_process_log(log_file: &mut Option<std::fs::File>, output: &ProcessOutput) {
+    let Some(file) = log_file.as_mut() else {
+        return;
+    };
+    let stream = match output.stream {
+        OutputStream::Stdout => "OUT",
+        OutputStream::Stderr => "ERR",
+    };
+    if let Err(error) = writeln!(file, "[{stream}] {}", output.line) {
+        tracing::warn!(error = %error, "Unable to write Minecraft process log");
+        *log_file = None;
+    }
 }
 
 fn publish_download_progress(weak: Weak<AppWindow>, progress: DownloadProgress) {
@@ -566,6 +994,38 @@ fn publish_process_output(weak: Weak<AppWindow>, output: ProcessOutput) {
             app.set_console_text(contents.into());
         }
     });
+}
+
+fn verification_summary(report: &VerificationReport) -> String {
+    if report.is_valid() {
+        format!(
+            "Verified Minecraft {} · {}/{} artifacts valid",
+            report.version_id, report.valid_artifacts, report.expected_artifacts
+        )
+    } else {
+        format!(
+            "Minecraft {} needs repair · {} of {} artifacts valid · {} issue(s)",
+            report.version_id,
+            report.valid_artifacts,
+            report.expected_artifacts,
+            report.invalid_artifacts()
+        )
+    }
+}
+
+fn verification_details(report: &VerificationReport) -> String {
+    let mut text = format!(
+        "Verification report for Minecraft {}\n{} of {} artifacts valid\n\n",
+        report.version_id, report.valid_artifacts, report.expected_artifacts
+    );
+    for issue in &report.issues {
+        text.push_str("INVALID  ");
+        text.push_str(&DataPaths::display_path(&issue.path));
+        text.push_str("\n         ");
+        text.push_str(&issue.reason);
+        text.push('\n');
+    }
+    text
 }
 
 fn unix_time_seconds() -> u64 {

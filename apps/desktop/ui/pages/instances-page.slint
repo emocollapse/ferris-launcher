@@ -6,6 +6,7 @@ export component InstancesPage inherits Rectangle {
     in property <string> current_release: "Unknown";
     callback create_requested();
     callback play_requested(string);
+    callback manage_requested(string);
 
     background: #0b0f15;
 
@@ -142,6 +143,10 @@ export component InstancesPage inherits Rectangle {
                             Text { text: instance.last_played; color: #697789; font-size: 10px; }
                         }
                         Rectangle { horizontal-stretch: 1; background: transparent; }
+                        Button {
+                            text: "Manage";
+                            clicked => { root.manage_requested(instance.id); }
+                        }
                         Button {
                             text: "Play";
                             clicked => { root.play_requested(instance.id); }

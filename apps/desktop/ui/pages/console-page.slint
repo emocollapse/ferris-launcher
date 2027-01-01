@@ -1,7 +1,10 @@
-import { ScrollView } from "std-widgets.slint";
+import { Button, ScrollView } from "std-widgets.slint";
 
 export component ConsolePage inherits Rectangle {
     in property <string> contents: "";
+    in property <string> crash_summary: "";
+    in property <string> crash_log_path: "";
+    callback open_log_requested(string);
     background: #0b0f15;
 
     VerticalLayout {
@@ -17,6 +20,33 @@ export component ConsolePage inherits Rectangle {
             text: "Standard output and error from the active Java process.";
             color: #8995a5;
             font-size: 12px;
+        }
+        if (root.crash_summary != "") : Rectangle {
+            height: 66px;
+            background: #33261c;
+            border-radius: 10px;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 10px;
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    Text {
+                        text: "Game process ended with an error";
+                        color: #f0b37e;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.crash_summary;
+                        color: #d7c5b4;
+                        font-size: 11px;
+                    }
+                }
+                Button {
+                    text: "Open log";
+                    clicked => { root.open_log_requested(root.crash_log_path); }
+                }
+            }
         }
         Rectangle {
             vertical-stretch: 1;

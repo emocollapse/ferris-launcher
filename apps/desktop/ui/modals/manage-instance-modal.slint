@@ -1,0 +1,79 @@
+import { Button, LineEdit } from "std-widgets.slint";
+
+export component ManageInstanceModal inherits Rectangle {
+    in-out property <string> profile_name: "";
+    in property <string> profile_path: "";
+    callback rename_requested(string);
+    callback clone_requested();
+    callback folder_requested();
+    callback verify_requested();
+    callback repair_requested();
+    callback delete_requested();
+    callback dismissed();
+
+    width: 500px;
+    height: 480px;
+    background: #151d29;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: #344356;
+
+    VerticalLayout {
+        padding: 22px;
+        spacing: 11px;
+        Text {
+            text: "Manage instance";
+            color: #f2f4f8;
+            font-size: 21px;
+            font-weight: 700;
+        }
+        Text { text: "Display name"; color: #aab5c3; font-size: 11px; }
+        LineEdit { text <=> root.profile_name; }
+        Button {
+            text: "Save name";
+            clicked => { root.rename_requested(root.profile_name); }
+        }
+        Text { text: "Profile directory"; color: #aab5c3; font-size: 11px; }
+        Text {
+            text: root.profile_path;
+            color: #8995a5;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                text: "Open folder";
+                clicked => { root.folder_requested(); }
+            }
+            Button {
+                text: "Clone";
+                clicked => { root.clone_requested(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                text: "Verify";
+                clicked => { root.verify_requested(); }
+            }
+            Button {
+                text: "Repair";
+                clicked => { root.repair_requested(); }
+            }
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                text: "Delete…";
+                clicked => { root.delete_requested(); }
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Button {
+                text: "Close";
+                clicked => { root.dismissed(); }
+            }
+        }
+    }
+}
