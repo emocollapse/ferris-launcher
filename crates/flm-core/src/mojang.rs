@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -294,11 +294,39 @@ async fn atomic_cache_write(path: &PathBuf, bytes: &[u8]) -> Result<()> {
         .await
         .map_err(|error| FlmError::io(&temporary, error))?;
     drop(file);
-    if let Err(error) = fs::rename(&temporary, path).await {
-        let _ = fs::remove_file(&temporary).await;
-        return Err(FlmError::io(path, error));
+    replace_cache_file(&temporary, path)
+}
+
+fn replace_cache_file(source: &Path, destination: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        };
+
+        let source_wide = source.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+        let destination_wide = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let result = unsafe {
+            MoveFileExW(
+                source_wide.as_ptr(),
+                destination_wide.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if result == 0 {
+            return Err(FlmError::io(destination, std::io::Error::last_os_error()));
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(source, destination).map_err(|error| FlmError::io(destination, error))
+    }
 }
 
 #[cfg(test)]

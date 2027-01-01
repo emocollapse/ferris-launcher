@@ -595,7 +595,10 @@ fn extract_native_archives(archives: &[PathBuf], destination: &Path) -> Result<(
                     continue;
                 }
 
-                let entry_name = entry.name().to_owned();
+                let entry_name = entry
+                    .name()
+                    .map_err(|error| FlmError::Archive(error.to_string()))?
+                    .into_owned();
                 let relative = Path::new(&entry_name);
                 if relative.is_absolute()
                     || relative.components().any(|component| {

@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(not(windows))]
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -36,6 +37,23 @@ pub struct DataPaths {
     pub cache: PathBuf,
 }
 
+#[cfg(windows)]
+fn standard_data_root() -> Result<PathBuf> {
+    std::env::var_os("APPDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            FlmError::InvalidInput("Windows APPDATA environment variable is unavailable".into())
+        })
+}
+
+#[cfg(not(windows))]
+fn standard_data_root() -> Result<PathBuf> {
+    let base_dirs = BaseDirs::new()
+        .ok_or_else(|| FlmError::InvalidInput("Application data directory is unavailable".into()))?;
+    Ok(base_dirs.data_dir().to_path_buf())
+}
+
 impl DataPaths {
     pub fn resolve(executable: &Path) -> Result<Self> {
         let executable_dir = executable
@@ -57,10 +75,7 @@ impl DataPaths {
                 root
             }
             DataMode::Standard => {
-                let base_dirs = BaseDirs::new().ok_or_else(|| {
-                    FlmError::InvalidInput("Windows roaming application data directory is unavailable".into())
-                })?;
-                base_dirs.data_dir().join("FerrisLauncher")
+                standard_data_root()?.join("FerrisLauncher")
             }
         };
 
