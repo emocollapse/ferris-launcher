@@ -2,8 +2,12 @@ import { Button } from "std-widgets.slint";
 
 export component Sidebar inherits Rectangle {
     in property <string> current_release: "Unknown";
+    in property <bool> game_running: false;
+    in property <bool> installing: false;
     callback page_selected(string);
     callback refresh_requested();
+    callback kill_requested();
+    callback cancel_install_requested();
 
     background: #101721;
 
@@ -59,6 +63,20 @@ export component Sidebar inherits Rectangle {
         Button {
             text: "Network";
             clicked => { root.page_selected("Network"); }
+        }
+        Button {
+            text: "Console";
+            clicked => { root.page_selected("Console"); }
+        }
+        Button {
+            text: "Kill game";
+            enabled: root.game_running;
+            clicked => { root.kill_requested(); }
+        }
+        Button {
+            text: "Cancel install";
+            enabled: root.installing;
+            clicked => { root.cancel_install_requested(); }
         }
 
         Rectangle { height: 1px; background: #263241; }

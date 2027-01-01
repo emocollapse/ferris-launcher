@@ -24,6 +24,9 @@ pub struct Settings {
     pub max_parallel_downloads: usize,
     pub minimum_memory_mb: u32,
     pub maximum_memory_mb: u32,
+    pub offline_mode: bool,
+    pub offline_username: String,
+    pub offline_uuid: String,
     pub proxy: ProxySettings,
 }
 
@@ -34,6 +37,9 @@ impl Default for Settings {
             max_parallel_downloads: 10,
             minimum_memory_mb: 1024,
             maximum_memory_mb: 8192,
+            offline_mode: false,
+            offline_username: "Player".into(),
+            offline_uuid: Uuid::new_v4().to_string(),
             proxy: ProxySettings::System,
         }
     }
@@ -144,6 +150,18 @@ impl ConfigStore {
                 "max_parallel_downloads must be between 1 and 64".into(),
             ));
         }
+        if !(3..=16).contains(&settings.offline_username.len())
+            || !settings
+                .offline_username
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err(FlmError::InvalidInput(
+                "Offline username must be 3–16 ASCII letters, digits or underscores".into(),
+            ));
+        }
+        Uuid::parse_str(&settings.offline_uuid)
+            .map_err(|error| FlmError::InvalidInput(format!("Invalid offline player UUID: {error}")))?;
         let contents = toml::to_string_pretty(settings)?;
         atomic_write(&self.settings_path(), contents.as_bytes())
     }
@@ -187,6 +205,32 @@ impl ConfigStore {
         fs::create_dir_all(&directory).map_err(|error| FlmError::io(&directory, error))?;
         let contents = toml::to_string_pretty(config)?;
         atomic_write(&directory.join("instance.toml"), contents.as_bytes())
+    }
+
+    pub fn load_instance(&self, id: InstanceId) -> Result<InstanceConfig> {
+        let path = self.paths.instances.join(id.to_string()).join("instance.toml");
+        let source = fs::read_to_string(&path).map_err(|error| FlmError::io(&path, error))?;
+        let instance: InstanceConfig = toml::from_str(&source)?;
+        if instance.id != id {
+            return Err(FlmError::Integrity {
+                path,
+                reason: "Instance ID does not match its UUID directory".into(),
+            });
+        }
+        if instance.schema_version > INSTANCE_SCHEMA_VERSION {
+            return Err(FlmError::UnsupportedSchema {
+                found: instance.schema_version,
+                supported: INSTANCE_SCHEMA_VERSION,
+            });
+        }
+        Ok(instance)
+    }
+
+    pub fn update_last_played(&self, id: InstanceId, timestamp: u64) -> Result<InstanceConfig> {
+        let mut instance = self.load_instance(id)?;
+        instance.last_played_at = Some(timestamp);
+        self.save_instance(&instance)?;
+        Ok(instance)
     }
 
     pub fn load_instances(&self) -> Result<Vec<InstanceConfig>> {

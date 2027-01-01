@@ -10,6 +10,7 @@ build = "build.rs"
 flm-core = { path = "../../crates/flm-core" }
 slint = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "std", "backend-winit", "renderer-software"] }
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

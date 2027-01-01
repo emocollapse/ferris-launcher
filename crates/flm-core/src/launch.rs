@@ -18,6 +18,7 @@ pub struct LaunchRequest {
     pub main_class: String,
     pub classpath: Vec<PathBuf>,
     pub natives_directory: PathBuf,
+    pub jvm_arguments: Vec<String>,
     pub game_arguments: Vec<String>,
     pub minimum_memory_mb: u32,
     pub maximum_memory_mb: u32,
@@ -61,6 +62,7 @@ impl LaunchRequest {
             .arg(format!("-Xms{}M", self.minimum_memory_mb))
             .arg(format!("-Xmx{}M", self.maximum_memory_mb))
             .arg("-XX:+UseG1GC")
+            .args(&self.jvm_arguments)
             .arg(format!(
                 "-Djava.library.path={}",
                 self.natives_directory.display()
@@ -73,6 +75,7 @@ impl LaunchRequest {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        configure_no_console(&mut command);
         Ok(command)
     }
 
@@ -154,28 +157,55 @@ impl GameProcess {
     }
 
     pub async fn kill(&mut self) -> Result<()> {
-        #[cfg(windows)]
-        {
-            use std::{process::Command as StdCommand, os::windows::process::CommandExt};
-
-            let status = StdCommand::new("taskkill")
-                .args(["/PID", &self.pid.to_string(), "/T", "/F"])
-                .creation_flags(0x0800_0000)
-                .status()
-                .map_err(|error| FlmError::Process(format!("taskkill failed: {error}")))?;
-            if !status.success() {
-                return Err(FlmError::Process(format!(
-                    "taskkill returned exit code {status}"
-                )));
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            self.child
-                .kill()
-                .await
-                .map_err(|error| FlmError::Process(format!("Unable to terminate game: {error}")))?;
-        }
+        terminate_process_tree(self.pid)?;
+        self.child
+            .wait()
+            .await
+            .map_err(|error| FlmError::Process(format!("Unable to wait after terminating game: {error}")))?;
         Ok(())
     }
+}
+
+pub fn terminate_process_tree(pid: u32) -> Result<()> {
+    if pid == 0 {
+        return Err(FlmError::InvalidInput("Process ID must be non-zero".into()));
+    }
+
+    #[cfg(windows)]
+    {
+        use std::{os::windows::process::CommandExt, process::Command as StdCommand};
+        let output = StdCommand::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|error| FlmError::Process(format!("taskkill failed: {error}")))?;
+        if !output.status.success() {
+            return Err(FlmError::Process(format!(
+                "taskkill failed for PID {pid}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        let status = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .map_err(|error| FlmError::Process(format!("kill failed: {error}")))?;
+        if !status.success() {
+            return Err(FlmError::Process(format!("Unable to terminate PID {pid}")));
+        }
+    }
+    Ok(())
+}
+
+fn configure_no_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.as_std_mut().creation_flags(0x0800_0000);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }

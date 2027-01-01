@@ -1,0 +1,38 @@
+import { ScrollView } from "std-widgets.slint";
+
+export component ConsolePage inherits Rectangle {
+    in property <string> contents: "";
+    background: #0b0f15;
+
+    VerticalLayout {
+        padding: 30px;
+        spacing: 16px;
+        Text {
+            text: "Game console";
+            color: #f2f4f8;
+            font-size: 25px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Standard output and error from the active Java process.";
+            color: #8995a5;
+            font-size: 12px;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            background: #080c11;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #263241;
+            ScrollView {
+                Text {
+                    text: root.contents;
+                    color: #c4cfdb;
+                    font-size: 11px;
+                    font-family: "Consolas";
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

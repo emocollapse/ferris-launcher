@@ -1,16 +1,28 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use std::{error::Error, fs::OpenOptions, sync::Mutex, time::Duration};
+use std::{
+    error::Error,
+    fs::OpenOptions,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use flm_core::{
     config::{ConfigStore, InstanceConfig},
+    downloader::{DownloadProgress, Downloader},
+    java::JavaManager,
+    launch::{GameProcess, OutputStream, ProcessOutput, terminate_process_tree},
     mojang::MojangCatalog,
     network::NetworkClient,
-    paths::{DataPaths, DataMode},
+    paths::{DataMode, DataPaths},
+    planner::{LaunchPlanner, OfflineIdentity},
+    vanilla::VanillaInstaller,
 };
-use slint::{ModelRc, SharedString, VecModel};
-use tokio::runtime::Builder;
+use slint::{ModelRc, SharedString, VecModel, Weak};
+use tokio::{runtime::Builder, sync::mpsc};
+use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 
 slint::include_modules!();
 
@@ -33,9 +45,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let store = ConfigStore::new(paths.clone());
     let settings = store.load_settings()?;
+    let offline_mode = settings.offline_mode;
+    let identity = OfflineIdentity {
+        username: settings.offline_username.clone(),
+        uuid: Uuid::parse_str(&settings.offline_uuid)?,
+    };
     let network = NetworkClient::new(settings.proxy, settings.max_parallel_downloads)?;
     let catalog = MojangCatalog::new(network.clone(), paths.cache.join("mojang"));
-
+    let downloader = Downloader::new(network.clone());
+    let installer = VanillaInstaller::new(catalog.clone(), downloader, paths.clone());
+    let java_manager = JavaManager::new(paths.runtimes.clone());
+    let planner = LaunchPlanner::new(paths.clone());
     let runtime = Builder::new_multi_thread().enable_all().build()?;
     let app = AppWindow::new()?;
 
@@ -47,8 +67,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             DataMode::Portable => "Portable",
         },
         DataPaths::display_path(&paths.root)
-    ).into());
+    )
+    .into());
     app.set_instances(instance_rows(store.load_instances()?));
+    app.set_game_running(false);
+    app.set_installing(false);
+    app.set_console_text("Ferris Launcher process console\n".into());
+
+    let active_pid = Arc::new(Mutex::new(None::<u32>));
+    let install_cancellation = Arc::new(Mutex::new(None::<CancellationToken>));
 
     let weak = app.as_weak();
     let catalog_for_refresh = catalog.clone();
@@ -72,7 +99,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         app.set_current_release(manifest.latest.release.clone().into());
                         app.set_create_version(manifest.latest.release.into());
                         app.set_versions(ModelRc::new(VecModel::from(versions)));
-                        app.set_status_line("Mojang catalog updated; cached metadata is available offline".into());
+                        app.set_status_line(
+                            "Mojang catalog updated; cached metadata is available offline".into(),
+                        );
                     }
                     Err(error) => {
                         app.set_status_line(format!("Catalog unavailable: {error}").into());
@@ -98,7 +127,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         "{}: {}",
                         result.name,
                         if result.reachable {
-                            result.status_code.map_or_else(|| "OK".into(), |code| format!("HTTP {code}"))
+                            result
+                                .status_code
+                                .map_or_else(|| "OK".into(), |code| format!("HTTP {code}"))
                         } else {
                             result.detail.clone()
                         }
@@ -108,7 +139,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .join("  |  ");
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(app) = weak.upgrade() {
-                    app.set_network_status(format!("{reachable}/{} endpoints reachable · {summary}", results.len()).into());
+                    app.set_network_status(
+                        format!("{reachable}/{} endpoints reachable · {summary}", results.len())
+                            .into(),
+                    );
                     app.set_status_line("Network diagnostics completed".into());
                 }
             });
@@ -116,7 +150,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let weak = app.as_weak();
-    let create_store = store.clone();
     app.on_open_create_dialog(move || {
         if let Some(app) = weak.upgrade() {
             app.set_create_dialog_open(true);
@@ -124,24 +157,96 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let weak = app.as_weak();
+    let create_store = store.clone();
+    let create_installer = installer.clone();
+    let create_handle = runtime.handle().clone();
+    let create_cancel = install_cancellation.clone();
     app.on_create_instance(move |name, version| {
         let display_name = name.to_string();
         let game_version = version.to_string();
         match create_store.create_instance(&display_name, &game_version, 4096) {
             Ok(instance) => {
-                let instances = create_store.load_instances().unwrap_or_else(|error| {
-                    tracing::error!(error = %error, "Cannot reload instance list");
-                    vec![instance]
-                });
+                let instances = create_store
+                    .load_instances()
+                    .unwrap_or_else(|error| {
+                        tracing::error!(error = %error, "Cannot reload instance list");
+                        vec![instance.clone()]
+                    });
                 if let Some(app) = weak.upgrade() {
                     app.set_instances(instance_rows(instances));
                     app.set_create_dialog_open(false);
-                    app.set_status_line(format!("Created Vanilla profile {}", display_name).into());
+                    app.set_installing(true);
+                    app.set_status_line(
+                        format!("Created profile {}; preparing Vanilla files…", display_name)
+                            .into(),
+                    );
                 }
+
+                let cancellation = CancellationToken::new();
+                if let Ok(mut current) = create_cancel.lock() {
+                    *current = Some(cancellation.clone());
+                }
+                let installer = create_installer.clone();
+                let weak = weak.clone();
+                let cancellation_state = create_cancel.clone();
+                create_handle.spawn(async move {
+                    let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
+                    let install_future = installer.install(
+                        &game_version,
+                        true,
+                        cancellation.clone(),
+                        Some(progress_tx),
+                    );
+                    tokio::pin!(install_future);
+                    let mut progress_open = true;
+                    let result = loop {
+                        tokio::select! {
+                            result = &mut install_future => break result,
+                            progress = progress_rx.recv(), if progress_open => {
+                                match progress {
+                                    Some(progress) => {
+                                        publish_download_progress(weak.clone(), progress);
+                                    }
+                                    None => progress_open = false,
+                                }
+                            }
+                        }
+                    };
+
+                    if let Ok(mut current) = cancellation_state.lock() {
+                        current.take();
+                    }
+                    let message = match result {
+                        Ok(summary) => format!(
+                            "Ready · downloaded {} files, reused {}, assets {}",
+                            summary.downloaded, summary.reused, summary.assets
+                        ),
+                        Err(error) => format!("Vanilla installation failed: {error}"),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_installing(false);
+                            app.set_status_line(message.into());
+                        }
+                    });
+                });
             }
             Err(error) => {
                 if let Some(app) = weak.upgrade() {
                     app.set_status_line(format!("Profile was not created: {error}").into());
+                }
+            }
+        }
+    });
+
+    let cancel_state = install_cancellation.clone();
+    let weak = app.as_weak();
+    app.on_cancel_install(move || {
+        if let Ok(current) = cancel_state.lock() {
+            if let Some(cancellation) = current.as_ref() {
+                cancellation.cancel();
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line("Cancelling downloads…".into());
                 }
             }
         }
@@ -155,9 +260,171 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let weak = app.as_weak();
+    let launch_store = store.clone();
+    let launch_installer = installer.clone();
+    let launch_catalog = catalog.clone();
+    let launch_network = network.clone();
+    let launch_java = java_manager.clone();
+    let launch_planner = planner.clone();
+    let launch_identity = identity.clone();
+    let launch_offline = offline_mode;
+    let launch_pid = active_pid.clone();
+    let launch_handle = runtime.handle().clone();
+    app.on_launch_instance(move |instance_id| {
+        let instance_id = match Uuid::parse_str(instance_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                if let Some(app) = weak.upgrade() {
+                    app.set_status_line(format!("Invalid instance ID: {error}").into());
+                }
+                return;
+            }
+        };
+        if launch_pid.lock().map(|pid| pid.is_some()).unwrap_or(true) {
+            if let Some(app) = weak.upgrade() {
+                app.set_status_line("A Minecraft process is already running".into());
+            }
+            return;
+        }
+
+        let weak = weak.clone();
+        let store = launch_store.clone();
+        let installer = launch_installer.clone();
+        let catalog = launch_catalog.clone();
+        let network = launch_network.clone();
+        let java_manager = launch_java.clone();
+        let planner = launch_planner.clone();
+        let identity = launch_identity.clone();
+        let active_pid = launch_pid.clone();
+        launch_handle.spawn(async move {
+            let planned = async {
+                let instance = store.load_instance(instance_id)?;
+                let installed = match installer.verify_installed(&instance.game_version_id).await {
+                    Ok(installed) => installed,
+                    Err(error) if launch_offline => return Err(error),
+                    Err(_) => {
+                        installer
+                            .install(
+                                &instance.game_version_id,
+                                true,
+                                CancellationToken::new(),
+                                None,
+                            )
+                            .await?
+                            .installed
+                    }
+                };
+
+                let manifest = catalog.manifest(!launch_offline).await?;
+                let summary = manifest
+                    .versions
+                    .iter()
+                    .find(|version| version.id == instance.game_version_id)
+                    .ok_or_else(|| {
+                        flm_core::FlmError::InvalidInput(format!(
+                            "Version {} is absent from the cached catalog",
+                            instance.game_version_id
+                        ))
+                    })?;
+                let details = catalog.version_details(summary, !launch_offline).await?;
+                let required_java = details
+                    .java_version
+                    .as_ref()
+                    .map_or(installed.java_major, |version| version.major_version);
+                let java = if launch_offline {
+                    java_manager.select(required_java)?
+                } else {
+                    java_manager
+                        .ensure_runtime(
+                            required_java,
+                            &network,
+                            CancellationToken::new(),
+                            None,
+                        )
+                        .await?
+                };
+                planner.plan(&instance, summary, &details, &installed, &java, &identity)
+            }
+            .await;
+
+            let request = match planned {
+                Ok(request) => request,
+                Err(error) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_status_line(format!("Cannot launch instance: {error}").into());
+                            app.set_game_running(false);
+                        }
+                    });
+                    return;
+                }
+            };
+
+            let (output_tx, output_rx) = mpsc::unbounded_channel();
+            match request.spawn(output_tx).await {
+                Ok(process) => {
+                    let pid = process.pid;
+                    if let Ok(mut active) = active_pid.lock() {
+                        *active = Some(pid);
+                    }
+                    let _ = slint::invoke_from_event_loop({
+                        let weak = weak.clone();
+                        move || {
+                            if let Some(app) = weak.upgrade() {
+                                app.set_game_running(true);
+                                app.set_active_page("Console".into());
+                                app.set_status_line(format!("Minecraft process started · PID {pid}").into());
+                            }
+                        }
+                    });
+                    tokio::spawn(supervise_game_process(
+                        process,
+                        output_rx,
+                        weak,
+                        active_pid,
+                    ));
+                }
+                Err(error) => {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.set_status_line(format!("Minecraft failed to start: {error}").into());
+                            app.set_game_running(false);
+                        }
+                    });
+                }
+            }
+        });
+    });
+
+    let weak = app.as_weak();
+    let kill_pid = active_pid.clone();
+    let kill_handle = runtime.handle().clone();
+    app.on_kill_game(move || {
+        let pid = kill_pid.lock().ok().and_then(|current| *current);
+        let Some(pid) = pid else {
+            if let Some(app) = weak.upgrade() {
+                app.set_status_line("No active game process".into());
+            }
+            return;
+        };
+        let weak = weak.clone();
+        kill_handle.spawn_blocking(move || {
+            let result = terminate_process_tree(pid);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = weak.upgrade() {
+                    match result {
+                        Ok(()) => app.set_status_line(format!("Termination requested for PID {pid}").into()),
+                        Err(error) => app.set_status_line(format!("Cannot terminate game: {error}").into()),
+                    }
+                }
+            });
+        });
+    });
+
+    let weak = app.as_weak();
     let startup_catalog = catalog.clone();
     runtime.handle().spawn(async move {
-        match startup_catalog.manifest(true).await {
+        match startup_catalog.manifest(!offline_mode).await {
             Ok(manifest) => {
                 let versions = manifest
                     .versions
@@ -176,7 +443,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Err(error) => {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(app) = weak.upgrade() {
-                        app.set_status_line(format!("Offline or catalog unavailable: {error}").into());
+                        app.set_status_line(format!("Catalog unavailable: {error}").into());
                     }
                 });
             }
@@ -184,9 +451,105 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let result = app.run();
+    if let Ok(mut cancellation) = install_cancellation.lock() {
+        if let Some(token) = cancellation.take() {
+            token.cancel();
+        }
+    }
+    if let Ok(active) = active_pid.lock() {
+        if let Some(pid) = *active {
+            let _ = terminate_process_tree(pid);
+        }
+    }
     runtime.shutdown_timeout(Duration::from_secs(2));
     result?;
     Ok(())
+}
+
+async fn supervise_game_process(
+    mut process: GameProcess,
+    mut output_rx: mpsc::UnboundedReceiver<ProcessOutput>,
+    weak: Weak<AppWindow>,
+    active_pid: Arc<Mutex<Option<u32>>>,
+) {
+    let pid = process.pid;
+    let mut output_open = true;
+    let wait = process.wait();
+    tokio::pin!(wait);
+    let status = loop {
+        tokio::select! {
+            output = output_rx.recv(), if output_open => {
+                match output {
+                    Some(output) => publish_process_output(weak.clone(), output),
+                    None => output_open = false,
+                }
+            }
+            status = &mut wait => break status,
+        }
+    };
+    drop(wait);
+
+    if let Ok(mut active) = active_pid.lock() {
+        if *active == Some(pid) {
+            *active = None;
+        }
+    }
+    let message = match status {
+        Ok(status) => format!("Minecraft exited · PID {pid} · {status}"),
+        Err(error) => format!("Unable to wait for Minecraft PID {pid}: {error}"),
+    };
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = weak.upgrade() {
+            app.set_game_running(false);
+            app.set_status_line(message.into());
+        }
+    });
+}
+
+fn publish_download_progress(weak: Weak<AppWindow>, progress: DownloadProgress) {
+    let file_name = progress
+        .destination
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "artifact".into());
+    let message = match progress.expected_bytes {
+        Some(total) if total > 0 => format!(
+            "Downloading {file_name} · {:.1}%",
+            progress.received_bytes as f64 * 100.0 / total as f64
+        ),
+        _ => format!("Downloading {file_name} · {} bytes", progress.received_bytes),
+    };
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = weak.upgrade() {
+            app.set_status_line(message.into());
+        }
+    });
+}
+
+fn publish_process_output(weak: Weak<AppWindow>, output: ProcessOutput) {
+    let stream = match output.stream {
+        OutputStream::Stdout => "OUT",
+        OutputStream::Stderr => "ERR",
+    };
+    let line = output.line;
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = weak.upgrade() {
+            let mut contents = app.get_console_text().to_string();
+            contents.push_str(stream);
+            contents.push_str("  ");
+            contents.push_str(&line);
+            contents.push('\n');
+            const MAX_CONSOLE_BYTES: usize = 64 * 1024;
+            if contents.len() > MAX_CONSOLE_BYTES {
+                let mut start = contents.len() - MAX_CONSOLE_BYTES;
+                while !contents.is_char_boundary(start) {
+                    start += 1;
+                }
+                contents.drain(..start);
+            }
+            app.set_console_text(contents.into());
+        }
+    });
 }
 
 fn instance_rows(instances: Vec<InstanceConfig>) -> ModelRc<InstanceRow> {

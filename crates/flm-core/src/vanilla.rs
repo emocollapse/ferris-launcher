@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self as std_fs, File},
     io,
     path::{Component, Path, PathBuf},
@@ -271,8 +271,8 @@ impl VanillaInstaller {
         .await
         .map_err(|error| FlmError::Process(format!("Native extraction task failed: {error}")))??;
 
-        libraries.sort();
-        libraries.dedup();
+        let mut seen_libraries = HashSet::new();
+        libraries.retain(|library| seen_libraries.insert(library.clone()));
         let mut all_records = records;
         all_records.extend(asset_records);
         all_records.sort_by(|left, right| left.path.cmp(&right.path));
