@@ -1,0 +1,9 @@
+/target
+/dist
+/.idea
+/.vscode
+*.log
+*.tmp
+*.broken.*
+FerrisLauncherData/
+portable.flag

@@ -1,0 +1,154 @@
+import { Button, ScrollView } from "std-widgets.slint";
+import { InstanceRow } from "../types.slint";
+
+export component InstancesPage inherits Rectangle {
+    in property <[InstanceRow]> instances: [];
+    in property <string> current_release: "Unknown";
+    callback create_requested();
+    callback play_requested(string);
+
+    background: #0b0f15;
+
+    VerticalLayout {
+        padding: 30px;
+        spacing: 18px;
+
+        HorizontalLayout {
+            height: 44px;
+            Text {
+                text: "Your instances";
+                color: #f2f4f8;
+                font-size: 25px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Button {
+                text: "Create instance";
+                clicked => { root.create_requested(); }
+            }
+        }
+
+        Text {
+            text: "Profiles are local and isolated. Shared libraries and assets stay in the common data root.";
+            color: #8995a5;
+            font-size: 12px;
+        }
+
+        HorizontalLayout {
+            height: 82px;
+            Rectangle {
+                horizontal-stretch: 1;
+                background: #151d29;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 3px;
+                    Text { text: "PROFILES"; color: #8995a5; font-size: 10px; }
+                    Text {
+                        text: root.instances.length;
+                        color: #f2f4f8;
+                        font-size: 22px;
+                        font-weight: 700;
+                    }
+                }
+            }
+            Rectangle {
+                background: #151d29;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 3px;
+                    Text { text: "LATEST RELEASE"; color: #8995a5; font-size: 10px; }
+                    Text {
+                        text: root.current_release;
+                        color: #f2f4f8;
+                        font-size: 18px;
+                        font-weight: 700;
+                    }
+                }
+            }
+        }
+
+        if (root.instances.length == 0) : Rectangle {
+            height: 240px;
+            background: #111925;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #263241;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Text {
+                    text: "No instances yet";
+                    color: #f2f4f8;
+                    font-size: 20px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Create a Vanilla profile to start building your local game library.";
+                    color: #8995a5;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                }
+                Button {
+                    text: "Create first instance";
+                    clicked => { root.create_requested(); }
+                }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 10px;
+                for instance in root.instances : Rectangle {
+                    height: 82px;
+                    background: #151d29;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: #263241;
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 14px;
+                        Rectangle {
+                            width: 42px;
+                            height: 42px;
+                            border-radius: 10px;
+                            background: #263241;
+                            Text {
+                                text: "MC";
+                                color: #e4a178;
+                                font-size: 13px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: instance.display_name;
+                                color: #f2f4f8;
+                                font-size: 14px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "Minecraft " + instance.game_version + "  •  " + instance.loader;
+                                color: #8995a5;
+                                font-size: 11px;
+                            }
+                            Text { text: instance.last_played; color: #697789; font-size: 10px; }
+                        }
+                        Rectangle { horizontal-stretch: 1; background: transparent; }
+                        Button {
+                            text: "Play";
+                            clicked => { root.play_requested(instance.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

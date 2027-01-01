@@ -1,0 +1,118 @@
+import { Sidebar } from "components/sidebar.slint";
+import { InstanceRow } from "types.slint";
+import { InstancesPage } from "pages/instances-page.slint";
+import { NetworkPage } from "pages/network-page.slint";
+import { ConsolePage } from "pages/console-page.slint";
+import { CreateInstanceModal } from "modals/create-instance-modal.slint";
+
+export component AppWindow inherits Window {
+    title: "Ferris Launcher";
+    width: 1240px;
+    height: 820px;
+    background: #0b0f15;
+
+    in-out property <[InstanceRow]> instances: [];
+    in-out property <[string]> versions: [];
+    in-out property <string> current_release: "Loading catalog…";
+    in-out property <string> status_line: "Starting Ferris Launcher";
+    in-out property <string> network_status: "Not tested";
+    in-out property <string> create_name: "Minecraft 1.21.4";
+    in-out property <string> create_version: "1.21.4";
+    in-out property <string> active_page: "Instances";
+    in-out property <bool> create_dialog_open: false;
+    in-out property <bool> game_running: false;
+    in-out property <bool> installing: false;
+    in-out property <string> console_text: "";
+
+    callback navigate(string);
+    callback refresh_catalog();
+    callback test_connection();
+    callback open_create_dialog();
+    callback create_instance(string, string);
+    callback launch_instance(string);
+    callback kill_game();
+    callback cancel_install();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #0b0f15;
+
+        VerticalLayout {
+            spacing: 0px;
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                Sidebar {
+                    width: 224px;
+                    vertical-stretch: 1;
+                    current_release: root.current_release;
+                    game_running: root.game_running;
+                    installing: root.installing;
+                    page_selected(page) => { root.navigate(page); }
+                    refresh_requested => { root.refresh_catalog(); }
+                    kill_requested => { root.kill_game(); }
+                    cancel_install_requested => { root.cancel_install(); }
+                }
+
+                if (root.active_page == "Instances") : InstancesPage {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    instances: root.instances;
+                    current_release: root.current_release;
+                    create_requested => { root.open_create_dialog(); }
+                    play_requested(id) => { root.launch_instance(id); }
+                }
+
+                if (root.active_page == "Network") : NetworkPage {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    status: root.network_status;
+                    test_requested => { root.test_connection(); }
+                }
+
+                if (root.active_page == "Console") : ConsolePage {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    contents: root.console_text;
+                }
+            }
+
+            Rectangle {
+                height: 34px;
+                background: #111925;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: root.status_line;
+                        color: #9ba8b8;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if (root.create_dialog_open) : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #99060a10;
+
+            CreateInstanceModal {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                profile_name <=> root.create_name;
+                game_version <=> root.create_version;
+                latest_release: root.current_release;
+                version_count: root.versions.length;
+                accepted(name, version) => { root.create_instance(name, version); }
+                dismissed => { root.create_dialog_open = false; }
+            }
+        }
+    }
+}
