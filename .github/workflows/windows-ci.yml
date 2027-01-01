@@ -1,0 +1,75 @@
+name: Windows CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-x64:
+    name: Windows x64 · build, tests and package
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust and Windows target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --target x86_64-pc-windows-msvc
+
+      - name: Run tests
+        run: cargo test --workspace --all-targets --target x86_64-pc-windows-msvc
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+
+      - name: Release build
+        run: cargo build --workspace --release --target x86_64-pc-windows-msvc
+
+      - name: Prepare Windows artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/ferris-launcher.exe dist/
+          Copy-Item apps/desktop/resources/ferris.ico dist/
+          $hash = (Get-FileHash dist/ferris-launcher.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path dist/ferris-launcher.exe.sha256 -Value "$hash  ferris-launcher.exe" -Encoding ascii
+          @{
+            app = "Ferris Launcher"
+            version = "0.1.0"
+            target = "x86_64-pc-windows-msvc"
+            commit = "${{ github.sha }}"
+            workflow_run = "${{ github.run_id }}"
+          } | ConvertTo-Json | Set-Content dist/build-info.json -Encoding utf8
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferris-launcher-windows-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

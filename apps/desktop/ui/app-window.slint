@@ -1,0 +1,415 @@
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+
+export struct InstanceRow {
+    id: string,
+    display_name: string,
+    game_version: string,
+    loader: string,
+    last_played: string,
+}
+
+export component AppWindow inherits Window {
+    title: "Ferris Launcher";
+    width: 1240px;
+    height: 820px;
+    min-width: 980px;
+    min-height: 640px;
+    background: #0b0f15;
+
+    in-out property <[InstanceRow]> instances: [];
+    in-out property <[string]> versions: [];
+    in-out property <string> current_release: "Loading catalog…";
+    in-out property <string> status_line: "Starting Ferris Launcher";
+    in-out property <string> network_status: "Not tested";
+    in-out property <string> create_name: "Minecraft 1.21.4";
+    in-out property <string> create_version: "1.21.4";
+    in-out property <string> active_page: "Instances";
+    in-out property <bool> create_dialog_open: false;
+
+    callback navigate(string);
+    callback refresh_catalog();
+    callback test_connection();
+    callback open_create_dialog();
+    callback create_instance(string, string);
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #0b0f15;
+
+        HorizontalLayout {
+            spacing: 0px;
+
+            Rectangle {
+                width: 224px;
+                background: #101721;
+                border-width: 0px;
+
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        height: 48px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            border-radius: 12px;
+                            background: #d97742;
+                            Text {
+                                text: "F";
+                                color: #141820;
+                                font-size: 24px;
+                                font-weight: 900;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 0px;
+                            Text {
+                                text: "FERRIS";
+                                color: #f2f4f8;
+                                font-size: 16px;
+                                font-weight: 800;
+                            }
+                            Text {
+                                text: "LAUNCHER  /  V2";
+                                color: #7d8999;
+                                font-size: 9px;
+                                letter-spacing: 1px;
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 18px; background: transparent; }
+                    Text {
+                        text: "WORKSPACE";
+                        color: #657386;
+                        font-size: 10px;
+                        letter-spacing: 1.4px;
+                    }
+                    Button {
+                        text: "Instances";
+                        clicked => { root.navigate("Instances"); }
+                    }
+                    Button {
+                        text: "Network";
+                        clicked => { root.navigate("Network"); }
+                    }
+
+                    Rectangle { height: 1px; background: #263241; }
+                    Text {
+                        text: "GAME CATALOG";
+                        color: #657386;
+                        font-size: 10px;
+                        letter-spacing: 1.4px;
+                    }
+                    Text {
+                        text: "Latest release";
+                        color: #a4afbd;
+                        font-size: 11px;
+                    }
+                    Text {
+                        text: root.current_release;
+                        color: #f2f4f8;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+                    Button {
+                        text: "Refresh catalog";
+                        clicked => { root.refresh_catalog(); }
+                    }
+
+                    Rectangle { height: 1px; background: #263241; }
+                    Text {
+                        text: "DATA MODE";
+                        color: #657386;
+                        font-size: 10px;
+                        letter-spacing: 1.4px;
+                    }
+                    Text {
+                        text: "Local-first";
+                        color: #a4afbd;
+                        font-size: 13px;
+                    }
+                    Rectangle { height: 1fr; background: transparent; }
+                    Text {
+                        text: "Rust  •  Slint";
+                        color: #697789;
+                        font-size: 11px;
+                    }
+                    Text {
+                        text: "Windows x64";
+                        color: #697789;
+                        font-size: 10px;
+                    }
+                }
+            }
+
+            Rectangle {
+                background: #0b0f15;
+                VerticalLayout {
+                    padding: 30px;
+                    spacing: 18px;
+
+                    HorizontalLayout {
+                        height: 44px;
+                        Text {
+                            text: root.active_page == "Instances" ? "Your instances" : "Network diagnostics";
+                            color: #f2f4f8;
+                            font-size: 25px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { width: 1fr; background: transparent; }
+                        Button {
+                            text: "Create instance";
+                            visible: root.active_page == "Instances";
+                            clicked => { root.open_create_dialog(); }
+                        }
+                    }
+
+                    Text {
+                        text: root.active_page == "Instances"
+                            ? "Profiles are local and isolated. Shared libraries and assets stay in the common data root."
+                            : "Check connectivity to the upstream services used by Ferris Launcher.";
+                        color: #8995a5;
+                        font-size: 12px;
+                    }
+
+                    if (root.active_page == "Instances") : Rectangle {
+                        background: transparent;
+                        VerticalLayout {
+                            spacing: 12px;
+                            HorizontalLayout {
+                                height: 82px;
+                                Rectangle {
+                                    background: #151d29;
+                                    border-radius: 12px;
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        spacing: 3px;
+                                        Text { text: "PROFILES"; color: #8995a5; font-size: 10px; }
+                                        Text { text: root.instances.length; color: #f2f4f8; font-size: 22px; font-weight: 700; }
+                                    }
+                                }
+                                Rectangle {
+                                    background: #151d29;
+                                    border-radius: 12px;
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        spacing: 3px;
+                                        Text { text: "LATEST RELEASE"; color: #8995a5; font-size: 10px; }
+                                        Text { text: root.current_release; color: #f2f4f8; font-size: 18px; font-weight: 700; }
+                                    }
+                                }
+                            }
+
+                            if (root.instances.length == 0) : Rectangle {
+                                height: 240px;
+                                background: #111925;
+                                border-radius: 14px;
+                                border-width: 1px;
+                                border-color: #263241;
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 10px;
+                                    Text {
+                                        text: "No instances yet";
+                                        color: #f2f4f8;
+                                        font-size: 20px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                    }
+                                    Text {
+                                        text: "Create a Vanilla profile to start building your local game library.";
+                                        color: #8995a5;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                    }
+                                    Button {
+                                        text: "Create first instance";
+                                        clicked => { root.open_create_dialog(); }
+                                    }
+                                }
+                            }
+
+                            ScrollView {
+                                height: 1fr;
+                                VerticalLayout {
+                                    spacing: 10px;
+                                    for instance in root.instances : Rectangle {
+                                        height: 82px;
+                                        background: #151d29;
+                                        border-radius: 12px;
+                                        border-width: 1px;
+                                        border-color: #263241;
+                                        HorizontalLayout {
+                                            padding: 14px;
+                                            spacing: 14px;
+                                            Rectangle {
+                                                width: 42px;
+                                                height: 42px;
+                                                border-radius: 10px;
+                                                background: #263241;
+                                                Text {
+                                                    text: "MC";
+                                                    color: #e4a178;
+                                                    font-size: 13px;
+                                                    font-weight: 800;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                spacing: 4px;
+                                                Text {
+                                                    text: instance.display_name;
+                                                    color: #f2f4f8;
+                                                    font-size: 14px;
+                                                    font-weight: 700;
+                                                }
+                                                Text {
+                                                    text: "Minecraft " + instance.game_version + "  •  " + instance.loader;
+                                                    color: #8995a5;
+                                                    font-size: 11px;
+                                                }
+                                                Text {
+                                                    text: instance.last_played;
+                                                    color: #697789;
+                                                    font-size: 10px;
+                                                }
+                                            }
+                                            Rectangle { width: 1fr; background: transparent; }
+                                            Button {
+                                                text: "Play";
+                                                enabled: false;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (root.active_page == "Network") : Rectangle {
+                        background: transparent;
+                        VerticalLayout {
+                            spacing: 14px;
+                            Rectangle {
+                                background: #151d29;
+                                border-radius: 12px;
+                                padding: 18px;
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "Connectivity";
+                                        color: #f2f4f8;
+                                        font-size: 17px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: root.network_status;
+                                        color: #aab5c3;
+                                        font-size: 12px;
+                                    }
+                                    Button {
+                                        text: "Test connection";
+                                        clicked => { root.test_connection(); }
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "Mojang version metadata and Modrinth API are checked independently. The selected proxy policy is loaded from settings.toml.";
+                                color: #8995a5;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Rectangle { height: 1fr; background: transparent; }
+                    Rectangle {
+                        height: 34px;
+                        background: #111925;
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                text: root.status_line;
+                                color: #9ba8b8;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (root.create_dialog_open) : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #99060a10;
+            Rectangle {
+                x: (parent.width - 440px) / 2;
+                y: (parent.height - 360px) / 2;
+                width: 440px;
+                height: 360px;
+                background: #151d29;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: #344356;
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    Text {
+                        text: "Create Vanilla instance";
+                        color: #f2f4f8;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Profile name";
+                        color: #aab5c3;
+                        font-size: 11px;
+                    }
+                    LineEdit {
+                        text <=> root.create_name;
+                    }
+                    Text {
+                        text: "Minecraft version";
+                        color: #aab5c3;
+                        font-size: 11px;
+                    }
+                    LineEdit {
+                        text <=> root.create_version;
+                    }
+                    Text {
+                        text: "Latest release: " + root.current_release + "  •  " + root.versions.length + " versions cached";
+                        color: #7d8999;
+                        font-size: 10px;
+                    }
+                    Rectangle { height: 1fr; background: transparent; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Button {
+                            text: "Cancel";
+                            clicked => { root.create_dialog_open = false; }
+                        }
+                        Rectangle { width: 1fr; background: transparent; }
+                        Button {
+                            text: "Create profile";
+                            clicked => { root.create_instance(root.create_name, root.create_version); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
