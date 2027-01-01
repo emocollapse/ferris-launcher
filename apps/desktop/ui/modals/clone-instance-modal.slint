@@ -1,0 +1,91 @@
+import { Button, LineEdit } from "std-widgets.slint";
+
+export component CloneInstanceModal inherits Rectangle {
+    in-out property <string> profile_name: "Instance copy";
+    in-out property <bool> copy_saves: false;
+    in-out property <bool> copy_config: false;
+    in-out property <bool> copy_resourcepacks: false;
+    in-out property <bool> copy_shaderpacks: false;
+    in-out property <bool> copy_options: false;
+    callback accepted(string, bool, bool, bool, bool, bool);
+    callback dismissed();
+
+    width: 520px;
+    height: 510px;
+    background: #151d29;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: #344356;
+
+    VerticalLayout {
+        padding: 22px;
+        spacing: 10px;
+        Text {
+            text: "Clone instance";
+            color: #f2f4f8;
+            font-size: 21px;
+            font-weight: 700;
+        }
+        Text { text: "New profile name"; color: #aab5c3; font-size: 11px; }
+        LineEdit { text <=> root.profile_name; }
+        Text {
+            text: "Select user data to copy. All options are disabled by default.";
+            color: #8995a5;
+            font-size: 11px;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: root.copy_saves ? "[x] saves/" : "[ ] saves/";
+                clicked => { root.copy_saves = !root.copy_saves; }
+            }
+            Button {
+                text: root.copy_config ? "[x] config/" : "[ ] config/";
+                clicked => { root.copy_config = !root.copy_config; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: root.copy_resourcepacks ? "[x] resourcepacks/" : "[ ] resourcepacks/";
+                clicked => { root.copy_resourcepacks = !root.copy_resourcepacks; }
+            }
+            Button {
+                text: root.copy_shaderpacks ? "[x] shaderpacks/" : "[ ] shaderpacks/";
+                clicked => { root.copy_shaderpacks = !root.copy_shaderpacks; }
+            }
+        }
+        Button {
+            text: root.copy_options ? "[x] options.txt" : "[ ] options.txt";
+            clicked => { root.copy_options = !root.copy_options; }
+        }
+        Text {
+            text: "Never copied: assets, libraries, versions, runtimes, logs, crash-reports, hidden lock and temporary files.";
+            color: #8995a5;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; background: transparent; }
+        HorizontalLayout {
+            spacing: 10px;
+            Button {
+                text: "Cancel";
+                clicked => { root.dismissed(); }
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            Button {
+                text: "Create clone";
+                clicked => {
+                    root.accepted(
+                        root.profile_name,
+                        root.copy_saves,
+                        root.copy_config,
+                        root.copy_resourcepacks,
+                        root.copy_shaderpacks,
+                        root.copy_options
+                    );
+                }
+            }
+        }
+    }
+}

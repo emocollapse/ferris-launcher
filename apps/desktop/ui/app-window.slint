@@ -4,6 +4,9 @@ import { InstancesPage } from "pages/instances-page.slint";
 import { NetworkPage } from "pages/network-page.slint";
 import { ConsolePage } from "pages/console-page.slint";
 import { CreateInstanceModal } from "modals/create-instance-modal.slint";
+import { ManageInstanceModal } from "modals/manage-instance-modal.slint";
+import { CloneInstanceModal } from "modals/clone-instance-modal.slint";
+import { DeleteInstanceModal } from "modals/delete-instance-modal.slint";
 
 export component AppWindow inherits Window {
     title: "Ferris Launcher";
@@ -23,6 +26,14 @@ export component AppWindow inherits Window {
     in-out property <bool> game_running: false;
     in-out property <bool> installing: false;
     in-out property <string> console_text: "";
+    in-out property <string> crash_summary: "";
+    in-out property <string> crash_log_path: "";
+    in-out property <bool> manage_dialog_open: false;
+    in-out property <bool> clone_dialog_open: false;
+    in-out property <bool> delete_dialog_open: false;
+    in-out property <string> selected_instance_id: "";
+    in-out property <string> selected_instance_name: "";
+    in-out property <string> selected_instance_path: "";
 
     callback navigate(string);
     callback refresh_catalog();
@@ -32,6 +43,14 @@ export component AppWindow inherits Window {
     callback launch_instance(string);
     callback kill_game();
     callback cancel_install();
+    callback manage_instance(string);
+    callback rename_instance(string, string);
+    callback clone_instance(string, string, bool, bool, bool, bool, bool);
+    callback open_instance_folder(string);
+    callback verify_instance(string);
+    callback repair_instance(string);
+    callback delete_instance(string, bool);
+    callback open_crash_log(string);
 
     Rectangle {
         width: 100%;
@@ -64,6 +83,7 @@ export component AppWindow inherits Window {
                     current_release: root.current_release;
                     create_requested => { root.open_create_dialog(); }
                     play_requested(id) => { root.launch_instance(id); }
+                    manage_requested(id) => { root.manage_instance(id); }
                 }
 
                 if (root.active_page == "Network") : NetworkPage {
@@ -77,6 +97,9 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
                     contents: root.console_text;
+                    crash_summary: root.crash_summary;
+                    crash_log_path: root.crash_log_path;
+                    open_log_requested(path) => { root.open_crash_log(path); }
                 }
             }
 
@@ -112,6 +135,82 @@ export component AppWindow inherits Window {
                 version_count: root.versions.length;
                 accepted(name, version) => { root.create_instance(name, version); }
                 dismissed => { root.create_dialog_open = false; }
+            }
+        }
+
+        if (root.manage_dialog_open) : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #99060a10;
+
+            ManageInstanceModal {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                profile_name <=> root.selected_instance_name;
+                profile_path: root.selected_instance_path;
+                rename_requested(name) => { root.rename_instance(root.selected_instance_id, name); }
+                clone_requested => {
+                    root.manage_dialog_open = false;
+                    root.clone_dialog_open = true;
+                }
+                folder_requested => {
+                    root.manage_dialog_open = false;
+                    root.open_instance_folder(root.selected_instance_id);
+                }
+                verify_requested => {
+                    root.manage_dialog_open = false;
+                    root.verify_instance(root.selected_instance_id);
+                }
+                repair_requested => {
+                    root.manage_dialog_open = false;
+                    root.repair_instance(root.selected_instance_id);
+                }
+                delete_requested => {
+                    root.manage_dialog_open = false;
+                    root.delete_dialog_open = true;
+                }
+                dismissed => { root.manage_dialog_open = false; }
+            }
+        }
+
+        if (root.clone_dialog_open) : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #99060a10;
+
+            CloneInstanceModal {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                profile_name: root.selected_instance_name + " copy";
+                accepted(name, saves, config, resourcepacks, shaderpacks, options) => {
+                    root.clone_dialog_open = false;
+                    root.clone_instance(root.selected_instance_id, name, saves, config, resourcepacks, shaderpacks, options);
+                }
+                dismissed => { root.clone_dialog_open = false; }
+            }
+        }
+
+        if (root.delete_dialog_open) : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #99060a10;
+
+            DeleteInstanceModal {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                profile_name: root.selected_instance_name;
+                profile_path: root.selected_instance_path;
+                accepted(remove_game_files) => {
+                    root.delete_dialog_open = false;
+                    root.delete_instance(root.selected_instance_id, remove_game_files);
+                }
+                dismissed => { root.delete_dialog_open = false; }
             }
         }
     }
