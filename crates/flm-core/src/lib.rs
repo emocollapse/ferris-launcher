@@ -7,6 +7,7 @@ pub mod config;
 pub mod downloader;
 pub mod error;
 pub mod ids;
+pub mod instance_service;
 pub mod java;
 pub mod launch;
 pub mod mojang;
