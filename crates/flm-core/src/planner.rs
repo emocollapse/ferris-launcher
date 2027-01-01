@@ -193,10 +193,7 @@ fn resolve_memory_allocation(
         return Err(FlmError::InvalidInput("Invalid JVM memory limits".into()));
     }
 
-    Ok((
-        minimum_memory_mb,
-        instance_memory_mb.clamp(minimum_memory_mb, maximum_memory_mb),
-    ))
+    Ok((minimum_memory_mb, instance_memory_mb.clamp(minimum_memory_mb, maximum_memory_mb)))
 }
 
 fn append_argument(
