@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         username: settings.offline_username.clone(),
         uuid: Uuid::parse_str(&settings.offline_uuid)?,
     };
-    let network = NetworkClient::new(settings.proxy, settings.max_parallel_downloads)?;
+    let network = NetworkClient::new(settings.proxy.clone(), settings.max_parallel_downloads)?;
     let catalog = MojangCatalog::new(network.clone(), paths.cache.join("mojang"));
     let downloader = Downloader::new(network.clone());
     let installer = VanillaInstaller::new(catalog.clone(), downloader, paths.clone());
