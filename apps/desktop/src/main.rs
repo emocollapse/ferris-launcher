@@ -865,10 +865,10 @@ async fn supervise_game_process(
     _profile_lock: InstanceLock,
 ) {
     let pid = process.pid;
-    if let Some(parent) = log_path.parent() {
-        if let Err(error) = std::fs::create_dir_all(parent) {
-            tracing::warn!(path = %parent.display(), error = %error, "Cannot create game log directory");
-        }
+    if let Some(parent) = log_path.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        tracing::warn!(path = %parent.display(), error = %error, "Cannot create game log directory");
     }
     let mut log_file = match OpenOptions::new().create(true).append(true).open(&log_path) {
         Ok(file) => Some(file),
