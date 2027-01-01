@@ -39,18 +39,16 @@ pub struct DataPaths {
 
 #[cfg(windows)]
 fn standard_data_root() -> Result<PathBuf> {
-    std::env::var_os("APPDATA")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            FlmError::InvalidInput("Windows APPDATA environment variable is unavailable".into())
-        })
+    std::env::var_os("APPDATA").filter(|value| !value.is_empty()).map(PathBuf::from).ok_or_else(
+        || FlmError::InvalidInput("Windows APPDATA environment variable is unavailable".into()),
+    )
 }
 
 #[cfg(not(windows))]
 fn standard_data_root() -> Result<PathBuf> {
-    let base_dirs = BaseDirs::new()
-        .ok_or_else(|| FlmError::InvalidInput("Application data directory is unavailable".into()))?;
+    let base_dirs = BaseDirs::new().ok_or_else(|| {
+        FlmError::InvalidInput("Application data directory is unavailable".into())
+    })?;
     Ok(base_dirs.data_dir().to_path_buf())
 }
 
@@ -58,15 +56,13 @@ impl DataPaths {
     pub fn resolve(executable: &Path) -> Result<Self> {
         let executable_dir = executable
             .parent()
-            .ok_or_else(|| FlmError::InvalidInput("Executable path has no parent directory".into()))?
+            .ok_or_else(|| {
+                FlmError::InvalidInput("Executable path has no parent directory".into())
+            })?
             .to_path_buf();
 
         let portable_flag = executable_dir.join(PORTABLE_FLAG_FILE);
-        let mode = if portable_flag.is_file() {
-            DataMode::Portable
-        } else {
-            DataMode::Standard
-        };
+        let mode = if portable_flag.is_file() { DataMode::Portable } else { DataMode::Standard };
 
         let root = match mode {
             DataMode::Portable => {
@@ -74,9 +70,7 @@ impl DataPaths {
                 Self::probe_writable(&root)?;
                 root
             }
-            DataMode::Standard => {
-                standard_data_root()?.join("FerrisLauncher")
-            }
+            DataMode::Standard => standard_data_root()?.join("FerrisLauncher"),
         };
 
         Ok(Self::from_root(mode, executable_dir, root))
@@ -176,9 +170,6 @@ mod tests {
     #[test]
     fn display_path_removes_windows_extended_prefix() {
         let path = Path::new(r"\\?\C:\Users\Player\FerrisLauncher");
-        assert_eq!(
-            DataPaths::display_path(path),
-            r"C:\Users\Player\FerrisLauncher"
-        );
+        assert_eq!(DataPaths::display_path(path), r"C:\Users\Player\FerrisLauncher");
     }
 }

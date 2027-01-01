@@ -1,7 +1,4 @@
-use std::{
-    path::PathBuf,
-    process::Stdio,
-};
+use std::{path::PathBuf, process::Stdio};
 
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -39,9 +36,7 @@ impl LaunchRequest {
             )));
         }
         if self.main_class.trim().is_empty() || self.classpath.is_empty() {
-            return Err(FlmError::InvalidInput(
-                "Main class and classpath are required".into(),
-            ));
+            return Err(FlmError::InvalidInput("Main class and classpath are required".into()));
         }
         if self.minimum_memory_mb < 512
             || self.maximum_memory_mb < self.minimum_memory_mb
@@ -63,10 +58,7 @@ impl LaunchRequest {
             .arg(format!("-Xmx{}M", self.maximum_memory_mb))
             .arg("-XX:+UseG1GC")
             .args(&self.jvm_arguments)
-            .arg(format!(
-                "-Djava.library.path={}",
-                self.natives_directory.display()
-            ))
+            .arg(format!("-Djava.library.path={}", self.natives_directory.display()))
             .arg("-cp")
             .arg(classpath)
             .arg(&self.main_class)
@@ -123,13 +115,7 @@ fn spawn_output_reader<R>(
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) => {
-                    if sender
-                        .send(ProcessOutput {
-                            stream: stream_kind,
-                            line,
-                        })
-                        .is_err()
-                    {
+                    if sender.send(ProcessOutput { stream: stream_kind, line }).is_err() {
                         break;
                     }
                 }
@@ -158,10 +144,9 @@ impl GameProcess {
 
     pub async fn kill(&mut self) -> Result<()> {
         terminate_process_tree(self.pid)?;
-        self.child
-            .wait()
-            .await
-            .map_err(|error| FlmError::Process(format!("Unable to wait after terminating game: {error}")))?;
+        self.child.wait().await.map_err(|error| {
+            FlmError::Process(format!("Unable to wait after terminating game: {error}"))
+        })?;
         Ok(())
     }
 }

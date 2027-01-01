@@ -1,13 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tokio::fs;
 use sha1::Digest;
+use tokio::fs;
 
-use crate::{
-    FlmError, Result,
-    network::NetworkClient,
-};
+use crate::{FlmError, Result, network::NetworkClient};
 
 pub const VERSION_MANIFEST_URL: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -170,7 +167,9 @@ impl MojangCatalog {
 
         if !allow_network {
             return cached.ok_or_else(|| {
-                FlmError::InvalidInput("No cached Mojang version catalog is available offline".into())
+                FlmError::InvalidInput(
+                    "No cached Mojang version catalog is available offline".into(),
+                )
             });
         }
 
@@ -240,20 +239,16 @@ impl MojangCatalog {
         }
 
         let _permit = self.network.acquire().await?;
-        let response = self
-            .network
-            .client()
-            .get(&summary.url)
-            .send()
-            .await?
-            .error_for_status()?;
+        let response = self.network.client().get(&summary.url).send().await?.error_for_status()?;
         let bytes = response.bytes().await?;
         if let Some(expected) = &summary.sha1 {
             let actual = hex::encode(sha1::Sha1::digest(&bytes));
             if !actual.eq_ignore_ascii_case(expected) {
                 return Err(FlmError::Integrity {
                     path: cache_path,
-                    reason: format!("Mojang metadata SHA-1 mismatch: expected {expected}, got {actual}"),
+                    reason: format!(
+                        "Mojang metadata SHA-1 mismatch: expected {expected}, got {actual}"
+                    ),
                 });
             }
         }
@@ -277,22 +272,18 @@ async fn atomic_cache_write(path: &PathBuf, bytes: &[u8]) -> Result<()> {
     use tokio::io::AsyncWriteExt;
     use uuid::Uuid;
 
-    let parent = path
-        .parent()
-        .ok_or_else(|| FlmError::InvalidInput("Cache path has no parent".into()))?;
-    fs::create_dir_all(parent)
-        .await
-        .map_err(|error| FlmError::io(parent, error))?;
-    let temporary = parent.join(format!(".{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), Uuid::new_v4()));
-    let mut file = fs::File::create(&temporary)
-        .await
-        .map_err(|error| FlmError::io(&temporary, error))?;
-    file.write_all(bytes)
-        .await
-        .map_err(|error| FlmError::io(&temporary, error))?;
-    file.sync_all()
-        .await
-        .map_err(|error| FlmError::io(&temporary, error))?;
+    let parent =
+        path.parent().ok_or_else(|| FlmError::InvalidInput("Cache path has no parent".into()))?;
+    fs::create_dir_all(parent).await.map_err(|error| FlmError::io(parent, error))?;
+    let temporary = parent.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        Uuid::new_v4()
+    ));
+    let mut file =
+        fs::File::create(&temporary).await.map_err(|error| FlmError::io(&temporary, error))?;
+    file.write_all(bytes).await.map_err(|error| FlmError::io(&temporary, error))?;
+    file.sync_all().await.map_err(|error| FlmError::io(&temporary, error))?;
     drop(file);
     replace_cache_file(&temporary, path)
 }
@@ -306,11 +297,8 @@ fn replace_cache_file(source: &Path, destination: &Path) -> Result<()> {
         };
 
         let source_wide = source.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
-        let destination_wide = destination
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect::<Vec<_>>();
+        let destination_wide =
+            destination.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
         let result = unsafe {
             MoveFileExW(
                 source_wide.as_ptr(),

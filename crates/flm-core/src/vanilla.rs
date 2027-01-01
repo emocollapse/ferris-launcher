@@ -73,11 +73,7 @@ pub struct VanillaInstaller {
 
 impl VanillaInstaller {
     pub fn new(catalog: MojangCatalog, downloader: Downloader, paths: DataPaths) -> Self {
-        Self {
-            catalog,
-            downloader,
-            paths,
-        }
+        Self { catalog, downloader, paths }
     }
 
     pub async fn install(
@@ -93,11 +89,8 @@ impl VanillaInstaller {
         }
 
         let manifest = self.catalog.manifest(allow_network).await?;
-        let summary = manifest
-            .versions
-            .iter()
-            .find(|version| version.id == version_id)
-            .ok_or_else(|| {
+        let summary =
+            manifest.versions.iter().find(|version| version.id == version_id).ok_or_else(|| {
                 FlmError::InvalidInput(format!(
                     "Minecraft version {version_id} is not present in the Mojang catalog"
                 ))
@@ -126,11 +119,8 @@ impl VanillaInstaller {
         })?;
         validate_identifier(&asset_index.id)?;
         validate_sha1(&asset_index.sha1)?;
-        let asset_index_path = self
-            .paths
-            .assets
-            .join("indexes")
-            .join(format!("{}.json", asset_index.id));
+        let asset_index_path =
+            self.paths.assets.join("indexes").join(format!("{}.json", asset_index.id));
 
         let mut artifacts = Vec::<DownloadArtifact>::new();
         let mut records = Vec::<ArtifactRecord>::new();
@@ -168,12 +158,7 @@ impl VanillaInstaller {
                 let relative = safe_relative_path(&artifact.path)?;
                 let destination = self.paths.libraries.join(relative);
                 libraries.push(destination.clone());
-                add_library_artifact(
-                    &mut artifacts,
-                    &mut records,
-                    destination,
-                    artifact,
-                )?;
+                add_library_artifact(&mut artifacts, &mut records, destination, artifact)?;
             }
 
             if let Some(classifier) = native_classifier(library) {
@@ -185,12 +170,7 @@ impl VanillaInstaller {
                     let relative = safe_relative_path(&artifact.path)?;
                     let destination = self.paths.libraries.join(relative);
                     native_archives.push(destination.clone());
-                    add_library_artifact(
-                        &mut artifacts,
-                        &mut records,
-                        destination,
-                        artifact,
-                    )?;
+                    add_library_artifact(&mut artifacts, &mut records, destination, artifact)?;
                 }
             }
         }
@@ -229,12 +209,8 @@ impl VanillaInstaller {
         let mut asset_records = Vec::with_capacity(index.objects.len());
         for object in index.objects.values() {
             validate_sha1(&object.hash)?;
-            let destination = self
-                .paths
-                .assets
-                .join("objects")
-                .join(&object.hash[..2])
-                .join(&object.hash);
+            let destination =
+                self.paths.assets.join("objects").join(&object.hash[..2]).join(&object.hash);
             push_download(
                 &mut asset_artifacts,
                 &mut asset_records,
@@ -250,12 +226,7 @@ impl VanillaInstaller {
         }
 
         let (asset_downloaded, asset_reused) = self
-            .execute_batch(
-                asset_artifacts,
-                allow_network,
-                cancellation.clone(),
-                progress,
-            )
+            .execute_batch(asset_artifacts, allow_network, cancellation.clone(), progress)
             .await?;
 
         if cancellation.is_cancelled() {
@@ -342,21 +313,15 @@ impl VanillaInstaller {
                     if !valid {
                         return Err(FlmError::Integrity {
                             path: artifact.destination,
-                            reason: "Required artifact is missing or cannot be verified in offline mode".into(),
+                            reason:
+                                "Required artifact is missing or cannot be verified in offline mode"
+                                    .into(),
                         });
                     }
                     return Ok(crate::downloader::DownloadState::Cached);
                 }
 
-                downloader
-                    .download(
-                        &artifact,
-                        DownloadContext {
-                            cancellation,
-                            progress,
-                        },
-                    )
-                    .await
+                downloader.download(&artifact, DownloadContext { cancellation, progress }).await
             }
         }))
         .buffer_unordered(10)
@@ -377,9 +342,7 @@ impl VanillaInstaller {
         let destination = version_dir.join("ferris-install.json");
         let temporary = version_dir.join(format!(".ferris-install.{}.tmp", Uuid::new_v4()));
         let bytes = serde_json::to_vec_pretty(installed)?;
-        fs::write(&temporary, bytes)
-            .await
-            .map_err(|error| FlmError::io(&temporary, error))?;
+        fs::write(&temporary, bytes).await.map_err(|error| FlmError::io(&temporary, error))?;
         if destination.exists() {
             fs::remove_file(&destination)
                 .await
@@ -392,14 +355,8 @@ impl VanillaInstaller {
 
     pub async fn load_installed(&self, version_id: &str) -> Result<InstalledVersion> {
         validate_identifier(version_id)?;
-        let path = self
-            .paths
-            .versions
-            .join(version_id)
-            .join("ferris-install.json");
-        let bytes = fs::read(&path)
-            .await
-            .map_err(|error| FlmError::io(&path, error))?;
+        let path = self.paths.versions.join(version_id).join("ferris-install.json");
+        let bytes = fs::read(&path).await.map_err(|error| FlmError::io(&path, error))?;
         let installed: InstalledVersion = serde_json::from_slice(&bytes)?;
         if installed.version_id != version_id {
             return Err(FlmError::Integrity {
@@ -452,11 +409,7 @@ fn push_download(
     expected_size: Option<u64>,
 ) {
     if let (Some(sha1), Some(size)) = (expected_sha1.as_ref(), expected_size) {
-        records.push(ArtifactRecord {
-            path: destination.clone(),
-            sha1: sha1.clone(),
-            size,
-        });
+        records.push(ArtifactRecord { path: destination.clone(), sha1: sha1.clone(), size });
     }
     downloads.push(DownloadArtifact {
         url: url.to_owned(),
@@ -496,13 +449,16 @@ fn library_allowed(library: &Library) -> bool {
             os.name.as_deref().is_none_or(|name| name == "windows")
                 && os.arch.as_deref().is_none_or(|arch| {
                     (arch.contains("64") && cfg!(target_pointer_width = "64"))
-                        || (arch.contains("86") && !arch.contains("64") && cfg!(target_pointer_width = "32"))
+                        || (arch.contains("86")
+                            && !arch.contains("64")
+                            && cfg!(target_pointer_width = "32"))
                 })
                 && os.version.is_none()
         });
-        let features_match = rule.features.as_ref().is_none_or(|features| {
-            features.values().all(|required| !required)
-        });
+        let features_match = rule
+            .features
+            .as_ref()
+            .is_none_or(|features| features.values().all(|required| !required));
         if os_matches && features_match {
             allowed = rule.action == "allow";
         }
@@ -512,9 +468,7 @@ fn library_allowed(library: &Library) -> bool {
 
 fn native_classifier(library: &Library) -> Option<String> {
     let natives = library.natives.as_ref()?;
-    let template = natives
-        .get("windows")
-        .or_else(|| natives.get("windows-x86_64"))?;
+    let template = natives.get("windows").or_else(|| natives.get("windows-x86_64"))?;
     Some(template.replace("${arch}", "64"))
 }
 
@@ -527,9 +481,7 @@ fn validate_identifier(value: &str) -> Result<()> {
             .chars()
             .any(|character| character.is_control() || matches!(character, '/' | '\\' | ':'))
     {
-        return Err(FlmError::InvalidInput(format!(
-            "Unsafe Minecraft identifier: {value}"
-        )));
+        return Err(FlmError::InvalidInput(format!("Unsafe Minecraft identifier: {value}")));
     }
     Ok(())
 }
@@ -548,16 +500,12 @@ fn safe_relative_path(value: &str) -> Result<PathBuf> {
     let mut output = PathBuf::new();
     for component in value.split('/') {
         if component.is_empty() || component == "." || component == ".." {
-            return Err(FlmError::InvalidInput(format!(
-                "Unsafe relative artifact path: {value}"
-            )));
+            return Err(FlmError::InvalidInput(format!("Unsafe relative artifact path: {value}")));
         }
         output.push(component);
     }
     if output.is_absolute()
-        || output
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
+        || output.components().any(|component| !matches!(component, Component::Normal(_)))
     {
         return Err(FlmError::InvalidInput(format!("Unsafe relative artifact path: {value}")));
     }
@@ -601,9 +549,9 @@ fn extract_native_archives(archives: &[PathBuf], destination: &Path) -> Result<(
                     .into_owned();
                 let relative = Path::new(&entry_name);
                 if relative.is_absolute()
-                    || relative.components().any(|component| {
-                        !matches!(component, Component::Normal(_))
-                    })
+                    || relative
+                        .components()
+                        .any(|component| !matches!(component, Component::Normal(_)))
                 {
                     return Err(FlmError::Archive(format!(
                         "Native archive contains an unsafe path: {entry_name}"
@@ -611,18 +559,12 @@ fn extract_native_archives(archives: &[PathBuf], destination: &Path) -> Result<(
                 }
 
                 if relative.components().next().is_some_and(|component| {
-                    component
-                        .as_os_str()
-                        .to_string_lossy()
-                        .eq_ignore_ascii_case("META-INF")
+                    component.as_os_str().to_string_lossy().eq_ignore_ascii_case("META-INF")
                 }) {
                     continue;
                 }
 
-                if entry
-                    .unix_mode()
-                    .is_some_and(|mode| mode & 0o170000 == 0o120000)
-                {
+                if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
                     continue;
                 }
 
@@ -661,8 +603,7 @@ fn extract_native_archives(archives: &[PathBuf], destination: &Path) -> Result<(
     }
 
     if destination.exists() {
-        std_fs::remove_dir_all(destination)
-            .map_err(|error| FlmError::io(destination, error))?;
+        std_fs::remove_dir_all(destination).map_err(|error| FlmError::io(destination, error))?;
     }
     std_fs::rename(&staging, destination).map_err(|error| {
         let _ = std_fs::remove_dir_all(&staging);

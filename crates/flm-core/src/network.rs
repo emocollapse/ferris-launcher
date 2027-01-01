@@ -4,10 +4,7 @@ use std::time::Duration;
 use reqwest::{Client, Proxy, StatusCode};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::{
-    FlmError, Result,
-    config::ProxySettings,
-};
+use crate::{FlmError, Result, config::ProxySettings};
 
 const USER_AGENT: &str = "FerrisLauncher/0.1.0 (Windows; x86_64)";
 
@@ -46,8 +43,9 @@ impl NetworkClient {
             }
             ProxySettings::System => {}
             ProxySettings::Manual { url } => {
-                let parsed = reqwest::Url::parse(&url)
-                    .map_err(|error| FlmError::InvalidInput(format!("Invalid proxy URL: {error}")))?;
+                let parsed = reqwest::Url::parse(&url).map_err(|error| {
+                    FlmError::InvalidInput(format!("Invalid proxy URL: {error}"))
+                })?;
                 if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
                     return Err(FlmError::InvalidInput(
                         "Proxy scheme must be http, https, socks5 or socks5h".into(),
@@ -58,10 +56,7 @@ impl NetworkClient {
         }
 
         let client = builder.build()?;
-        Ok(Self {
-            client,
-            semaphore: Arc::new(Semaphore::new(max_parallel)),
-        })
+        Ok(Self { client, semaphore: Arc::new(Semaphore::new(max_parallel)) })
     }
 
     pub fn client(&self) -> &Client {
@@ -122,12 +117,8 @@ mod tests {
 
     #[test]
     fn manual_proxy_requires_supported_scheme() {
-        let result = NetworkClient::new(
-            ProxySettings::Manual {
-                url: "ftp://127.0.0.1:8080".into(),
-            },
-            10,
-        );
+        let result =
+            NetworkClient::new(ProxySettings::Manual { url: "ftp://127.0.0.1:8080".into() }, 10);
         assert!(result.is_err());
     }
 

@@ -1,4 +1,8 @@
-use std::{collections::{HashMap, HashSet}, fs, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
 
 use regex::Regex;
 use serde_json::Value;
@@ -91,7 +95,10 @@ impl LaunchPlanner {
         values.insert("launcher_name".into(), "Ferris Launcher".into());
         values.insert("launcher_version".into(), env!("CARGO_PKG_VERSION").into());
         values.insert("library_directory".into(), path_value(&self.paths.libraries));
-        values.insert("classpath_separator".into(), if cfg!(windows) { ";".into() } else { ":".into() });
+        values.insert(
+            "classpath_separator".into(),
+            if cfg!(windows) { ";".into() } else { ":".into() },
+        );
         values.insert("resolution_width".into(), "854".into());
         values.insert("resolution_height".into(), "480".into());
         values.insert("clientid".into(), String::new());
@@ -127,7 +134,9 @@ impl LaunchPlanner {
         }
 
         let mut jvm_arguments = Vec::new();
-        if let Some(arguments) = details.arguments.as_ref().and_then(|arguments| arguments.jvm.as_ref()) {
+        if let Some(arguments) =
+            details.arguments.as_ref().and_then(|arguments| arguments.jvm.as_ref())
+        {
             for argument in arguments {
                 append_argument(argument, &values, &features, &mut jvm_arguments)?;
             }
@@ -173,14 +182,18 @@ fn append_argument(
                 }
             }
             let Some(value) = object.get("value") else {
-                return Err(FlmError::InvalidInput("Minecraft argument object has no value".into()));
+                return Err(FlmError::InvalidInput(
+                    "Minecraft argument object has no value".into(),
+                ));
             };
             match value {
                 Value::String(value) => output.push(expand_placeholders(value, substitutions)?),
                 Value::Array(values) => {
                     for value in values {
                         let value = value.as_str().ok_or_else(|| {
-                            FlmError::InvalidInput("Minecraft argument array contains a non-string value".into())
+                            FlmError::InvalidInput(
+                                "Minecraft argument array contains a non-string value".into(),
+                            )
                         })?;
                         output.push(expand_placeholders(value, substitutions)?);
                     }
@@ -207,34 +220,27 @@ fn rules_allow(rules: &[Value], features: &HashMap<String, bool>) -> bool {
         let Some(object) = rule.as_object() else {
             continue;
         };
-        let os_matches = object
-            .get("os")
-            .and_then(Value::as_object)
-            .is_none_or(|os| {
-                os.get("name")
-                    .and_then(Value::as_str)
-                    .is_none_or(|name| name == "windows")
-                    && os.get("arch").and_then(Value::as_str).is_none_or(|arch| {
-                        if arch.contains("64") {
-                            cfg!(target_pointer_width = "64")
-                        } else if arch.contains("86") {
-                            cfg!(target_pointer_width = "32")
-                        } else {
-                            true
-                        }
-                    })
-                    && os.get("version").and_then(Value::as_str).is_none_or(|pattern| {
-                        Regex::new(pattern).is_ok_and(|regex| regex.is_match("10.0"))
-                    })
-            });
-        let features_match = object
-            .get("features")
-            .and_then(Value::as_object)
-            .is_none_or(|required| {
+        let os_matches = object.get("os").and_then(Value::as_object).is_none_or(|os| {
+            os.get("name").and_then(Value::as_str).is_none_or(|name| name == "windows")
+                && os.get("arch").and_then(Value::as_str).is_none_or(|arch| {
+                    if arch.contains("64") {
+                        cfg!(target_pointer_width = "64")
+                    } else if arch.contains("86") {
+                        cfg!(target_pointer_width = "32")
+                    } else {
+                        true
+                    }
+                })
+                && os.get("version").and_then(Value::as_str).is_none_or(|pattern| {
+                    Regex::new(pattern).is_ok_and(|regex| regex.is_match("10.0"))
+                })
+        });
+        let features_match =
+            object.get("features").and_then(Value::as_object).is_none_or(|required| {
                 required.iter().all(|(name, required_value)| {
-                    required_value
-                        .as_bool()
-                        .is_some_and(|required_value| features.get(name).copied().unwrap_or(false) == required_value)
+                    required_value.as_bool().is_some_and(|required_value| {
+                        features.get(name).copied().unwrap_or(false) == required_value
+                    })
                 })
             });
         if os_matches && features_match {
@@ -283,7 +289,9 @@ fn expand_placeholders(value: &str, substitutions: &HashMap<String, String>) -> 
         })?;
         let key = &after_start[..end];
         let replacement = substitutions.get(key).ok_or_else(|| {
-            FlmError::InvalidInput(format!("Unsupported Minecraft argument placeholder: ${{{key}}}"))
+            FlmError::InvalidInput(format!(
+                "Unsupported Minecraft argument placeholder: ${{{key}}}"
+            ))
         })?;
         result.push_str(replacement);
         remaining = &after_start[end + 1..];
@@ -296,16 +304,20 @@ fn split_legacy_arguments(value: &str) -> Result<Vec<String>> {
     let mut output = Vec::new();
     let mut current = String::new();
     let mut quote = None;
-    let mut escaped = false;
+    let mut characters = value.chars().peekable();
 
-    for character in value.chars() {
-        if escaped {
-            current.push(character);
-            escaped = false;
+    while let Some(character) = characters.next() {
+        if quote == Some('"') && character == '\\' {
+            match characters.peek().copied() {
+                Some('"') | Some('\\') => {
+                    current.push(characters.next().expect("peeked character"));
+                }
+                _ => current.push('\\'),
+            }
             continue;
         }
+
         match (character, quote) {
-            ('\\', Some('"')) => escaped = true,
             ('"' | '\'', None) => quote = Some(character),
             (character, Some(expected)) if character == expected => quote = None,
             (character, None) if character.is_whitespace() => {
@@ -317,23 +329,19 @@ fn split_legacy_arguments(value: &str) -> Result<Vec<String>> {
         }
     }
 
-    if escaped {
-        current.push('\\');
-    }
     if quote.is_some() {
-        return Err(FlmError::InvalidInput("Unterminated quoted legacy Minecraft argument".into()));
+        return Err(FlmError::InvalidInput(
+            "Unterminated quoted legacy Minecraft argument".into(),
+        ));
     }
     if !current.is_empty() {
         output.push(current);
     }
     Ok(output)
 }
-
 fn validate_username(username: &str) -> Result<()> {
     if !(3..=16).contains(&username.len())
-        || !username
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        || !username.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
     {
         return Err(FlmError::InvalidInput(
             "Offline username must be 3–16 ASCII letters, digits or underscores".into(),
@@ -358,12 +366,23 @@ mod tests {
         .expect("legacy args");
         assert_eq!(
             args,
+            ["--username", "Ferris Player", "--gameDir", r"C:\Games\Minecraft", "--demo"]
+        );
+    }
+
+    #[test]
+    fn legacy_argument_parser_preserves_backslashes_and_unescapes_quotes() {
+        let args = split_legacy_arguments(
+            r#"--gameDir "C:\Games\Minecraft" --name "A \"B\"""#,
+        )
+        .expect("legacy args");
+        assert_eq!(
+            args,
             [
-                "--username",
-                "Ferris Player",
                 "--gameDir",
                 r"C:\Games\Minecraft",
-                "--demo"
+                "--name",
+                r#"A "B""#
             ]
         );
     }
@@ -384,10 +403,9 @@ mod tests {
         .expect("rules");
         assert!(rules_allow(&rules, &features));
 
-        let denied: Vec<Value> = serde_json::from_str(
-            r#"[{"action":"allow","features":{"is_demo_user":true}}]"#,
-        )
-        .expect("rules");
+        let denied: Vec<Value> =
+            serde_json::from_str(r#"[{"action":"allow","features":{"is_demo_user":true}}]"#)
+                .expect("rules");
         assert!(!rules_allow(&denied, &features));
     }
 

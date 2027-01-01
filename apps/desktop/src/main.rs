@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fs::OpenOptions,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use flm_core::{
@@ -31,10 +31,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let paths = DataPaths::resolve(&executable)?;
     paths.ensure_layout()?;
 
-    let log_file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(paths.logs.join("launcher.log"))?;
+    let log_file =
+        OpenOptions::new().create(true).append(true).open(paths.logs.join("launcher.log"))?;
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -60,15 +58,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let app = AppWindow::new()?;
 
     app.set_active_page("Instances".into());
-    app.set_status_line(format!(
-        "{} mode · data root {}",
-        match paths.mode {
-            DataMode::Standard => "Standard",
-            DataMode::Portable => "Portable",
-        },
-        DataPaths::display_path(&paths.root)
-    )
-    .into());
+    app.set_status_line(
+        format!(
+            "{} mode · data root {}",
+            match paths.mode {
+                DataMode::Standard => "Standard",
+                DataMode::Portable => "Portable",
+            },
+            DataPaths::display_path(&paths.root)
+        )
+        .into(),
+    );
     app.set_instances(instance_rows(store.load_instances()?));
     app.set_game_running(false);
     app.set_installing(false);
@@ -79,12 +79,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let weak = app.as_weak();
     let catalog_for_refresh = catalog.clone();
+    let refresh_allow_network = !offline_mode;
     let refresh_handle = runtime.handle().clone();
     app.on_refresh_catalog(move || {
         let catalog = catalog_for_refresh.clone();
+        let allow_network = refresh_allow_network;
         let weak = weak.clone();
         refresh_handle.spawn(async move {
-            let result = catalog.manifest(true).await;
+            let result = catalog.manifest(allow_network).await;
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(app) = weak.upgrade() else {
                     return;
@@ -159,19 +161,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     let weak = app.as_weak();
     let create_store = store.clone();
     let create_installer = installer.clone();
+    let create_allow_network = !offline_mode;
     let create_handle = runtime.handle().clone();
     let create_cancel = install_cancellation.clone();
     app.on_create_instance(move |name, version| {
+        let is_installing = create_cancel
+            .lock()
+            .map(|current| current.is_some())
+            .unwrap_or(true);
+        if is_installing {
+            if let Some(app) = weak.upgrade() {
+                app.set_status_line("An installation is already running".into());
+            }
+            return;
+        }
+        let allow_network = create_allow_network;
         let display_name = name.to_string();
         let game_version = version.to_string();
         match create_store.create_instance(&display_name, &game_version, 4096) {
             Ok(instance) => {
-                let instances = create_store
-                    .load_instances()
-                    .unwrap_or_else(|error| {
-                        tracing::error!(error = %error, "Cannot reload instance list");
-                        vec![instance.clone()]
-                    });
+                let instances = create_store.load_instances().unwrap_or_else(|error| {
+                    tracing::error!(error = %error, "Cannot reload instance list");
+                    vec![instance.clone()]
+                });
                 if let Some(app) = weak.upgrade() {
                     app.set_instances(instance_rows(instances));
                     app.set_create_dialog_open(false);
@@ -193,7 +205,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let (progress_tx, mut progress_rx) = mpsc::unbounded_channel();
                     let install_future = installer.install(
                         &game_version,
-                        true,
+                        allow_network,
                         cancellation.clone(),
                         Some(progress_tx),
                     );
@@ -261,6 +273,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let weak = app.as_weak();
     let launch_store = store.clone();
+    let launch_history_store = store.clone();
     let launch_installer = installer.clone();
     let launch_catalog = catalog.clone();
     let launch_network = network.clone();
@@ -296,17 +309,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         let planner = launch_planner.clone();
         let identity = launch_identity.clone();
         let active_pid = launch_pid.clone();
+        let history_store = launch_history_store.clone();
+        let history_id = instance_id;
         launch_handle.spawn(async move {
             let planned = async {
                 let instance = store.load_instance(instance_id)?;
                 let installed = match installer.verify_installed(&instance.game_version_id).await {
                     Ok(installed) => installed,
-                    Err(error) if launch_offline => return Err(error),
                     Err(_) => {
                         installer
                             .install(
                                 &instance.game_version_id,
-                                true,
+                                !launch_offline,
                                 CancellationToken::new(),
                                 None,
                             )
@@ -335,12 +349,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     java_manager.select(required_java)?
                 } else {
                     java_manager
-                        .ensure_runtime(
-                            required_java,
-                            &network,
-                            CancellationToken::new(),
-                            None,
-                        )
+                        .ensure_runtime(required_java, &network, CancellationToken::new(), None)
                         .await?
                 };
                 planner.plan(&instance, summary, &details, &installed, &java, &identity)
@@ -364,6 +373,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             match request.spawn(output_tx).await {
                 Ok(process) => {
                     let pid = process.pid;
+                    if let Err(error) =
+                        history_store.update_last_played(history_id, unix_time_seconds())
+                    {
+                        tracing::warn!(error = %error, "Cannot update last-played timestamp");
+                    }
+                    let updated_instances = history_store.load_instances().ok();
                     if let Ok(mut active) = active_pid.lock() {
                         *active = Some(pid);
                     }
@@ -371,23 +386,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let weak = weak.clone();
                         move || {
                             if let Some(app) = weak.upgrade() {
+                                if let Some(instances) = updated_instances {
+                                    app.set_instances(instance_rows(instances));
+                                }
                                 app.set_game_running(true);
                                 app.set_active_page("Console".into());
-                                app.set_status_line(format!("Minecraft process started · PID {pid}").into());
+                                app.set_status_line(
+                                    format!("Minecraft process started · PID {pid}").into(),
+                                );
                             }
                         }
                     });
-                    tokio::spawn(supervise_game_process(
-                        process,
-                        output_rx,
-                        weak,
-                        active_pid,
-                    ));
+                    tokio::spawn(supervise_game_process(process, output_rx, weak, active_pid));
                 }
                 Err(error) => {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(app) = weak.upgrade() {
-                            app.set_status_line(format!("Minecraft failed to start: {error}").into());
+                            app.set_status_line(
+                                format!("Minecraft failed to start: {error}").into(),
+                            );
                             app.set_game_running(false);
                         }
                     });
@@ -413,8 +430,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(app) = weak.upgrade() {
                     match result {
-                        Ok(()) => app.set_status_line(format!("Termination requested for PID {pid}").into()),
-                        Err(error) => app.set_status_line(format!("Cannot terminate game: {error}").into()),
+                        Ok(()) => app
+                            .set_status_line(format!("Termination requested for PID {pid}").into()),
+                        Err(error) => {
+                            app.set_status_line(format!("Cannot terminate game: {error}").into())
+                        }
                     }
                 }
             });
@@ -550,6 +570,13 @@ fn publish_process_output(weak: Weak<AppWindow>, output: ProcessOutput) {
             app.set_console_text(contents.into());
         }
     });
+}
+
+fn unix_time_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn instance_rows(instances: Vec<InstanceConfig>) -> ModelRc<InstanceRow> {

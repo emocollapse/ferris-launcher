@@ -47,6 +47,7 @@ export component AppWindow inherits Window {
 
                 Sidebar {
                     width: 224px;
+                    vertical-stretch: 1;
                     current_release: root.current_release;
                     game_running: root.game_running;
                     installing: root.installing;
@@ -57,6 +58,8 @@ export component AppWindow inherits Window {
                 }
 
                 if (root.active_page == "Instances") : InstancesPage {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
                     instances: root.instances;
                     current_release: root.current_release;
                     create_requested => { root.open_create_dialog(); }
@@ -64,11 +67,15 @@ export component AppWindow inherits Window {
                 }
 
                 if (root.active_page == "Network") : NetworkPage {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
                     status: root.network_status;
                     test_requested => { root.test_connection(); }
                 }
 
                 if (root.active_page == "Console") : ConsolePage {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
                     contents: root.console_text;
                 }
             }

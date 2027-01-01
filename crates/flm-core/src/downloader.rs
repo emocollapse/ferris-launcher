@@ -41,10 +41,7 @@ pub struct DownloadContext {
 
 impl Default for DownloadContext {
     fn default() -> Self {
-        Self {
-            cancellation: CancellationToken::new(),
-            progress: None,
-        }
+        Self { cancellation: CancellationToken::new(), progress: None }
     }
 }
 
@@ -77,30 +74,18 @@ impl Downloader {
             .destination
             .parent()
             .ok_or_else(|| FlmError::InvalidInput("Artifact destination has no parent".into()))?;
-        fs::create_dir_all(parent)
-            .await
-            .map_err(|error| FlmError::io(parent, error))?;
+        fs::create_dir_all(parent).await.map_err(|error| FlmError::io(parent, error))?;
 
         let _permit = self.network.acquire().await?;
         if context.cancellation.is_cancelled() {
             return Err(FlmError::Cancelled);
         }
 
-        let response = self
-            .network
-            .client()
-            .get(&artifact.url)
-            .send()
-            .await?
-            .error_for_status()?;
+        let response = self.network.client().get(&artifact.url).send().await?.error_for_status()?;
         let response_size = response.content_length().or(artifact.expected_size);
         let temporary = parent.join(format!(
             ".{}.{}.download",
-            artifact
-                .destination
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy(),
+            artifact.destination.file_name().unwrap_or_default().to_string_lossy(),
             Uuid::new_v4()
         ));
         let mut file = OpenOptions::new()
@@ -134,9 +119,7 @@ impl Downloader {
                 }
             };
             hasher.update(&chunk);
-            file.write_all(&chunk)
-                .await
-                .map_err(|error| FlmError::io(&temporary, error))?;
+            file.write_all(&chunk).await.map_err(|error| FlmError::io(&temporary, error))?;
             received += chunk.len() as u64;
             if let Some(sender) = &context.progress {
                 let _ = sender.send(DownloadProgress {
@@ -147,9 +130,7 @@ impl Downloader {
             }
         }
 
-        file.sync_all()
-            .await
-            .map_err(|error| FlmError::io(&temporary, error))?;
+        file.sync_all().await.map_err(|error| FlmError::io(&temporary, error))?;
         drop(file);
 
         if let Some(expected) = artifact.expected_size {
@@ -187,16 +168,11 @@ impl Downloader {
 }
 
 pub async fn verify_sha1(path: &Path, expected: &str) -> Result<bool> {
-    let mut file = fs::File::open(path)
-        .await
-        .map_err(|error| FlmError::io(path, error))?;
+    let mut file = fs::File::open(path).await.map_err(|error| FlmError::io(path, error))?;
     let mut hasher = Sha1::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
-        let read = file
-            .read(&mut buffer)
-            .await
-            .map_err(|error| FlmError::io(path, error))?;
+        let read = file.read(&mut buffer).await.map_err(|error| FlmError::io(path, error))?;
         if read == 0 {
             break;
         }
@@ -209,9 +185,7 @@ async fn size_matches(path: &Path, expected: Option<u64>) -> Result<bool> {
     let Some(expected) = expected else {
         return Ok(true);
     };
-    let metadata = fs::metadata(path)
-        .await
-        .map_err(|error| FlmError::io(path, error))?;
+    let metadata = fs::metadata(path).await.map_err(|error| FlmError::io(path, error))?;
     Ok(metadata.len() == expected)
 }
 
@@ -242,9 +216,11 @@ mod tests {
                 .await
                 .expect("hash")
         );
-        assert!(!verify_sha1(temp.path(), "0000000000000000000000000000000000000000")
-            .await
-            .expect("hash"));
+        assert!(
+            !verify_sha1(temp.path(), "0000000000000000000000000000000000000000")
+                .await
+                .expect("hash")
+        );
     }
 
     #[test]

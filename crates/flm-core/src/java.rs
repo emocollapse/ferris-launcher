@@ -19,11 +19,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zip::ZipArchive;
 
-use crate::{
-    FlmError, Result,
-    downloader::DownloadProgress,
-    network::NetworkClient,
-};
+use crate::{FlmError, Result, downloader::DownloadProgress, network::NetworkClient};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JavaInstallation {
@@ -92,10 +88,7 @@ impl JavaManager {
     }
 
     pub fn discover(&self) -> Vec<JavaInstallation> {
-        self.candidates()
-            .into_iter()
-            .filter_map(|path| self.inspect(&path).ok())
-            .collect()
+        self.candidates().into_iter().filter_map(|path| self.inspect(&path).ok()).collect()
     }
 
     pub fn select(&self, required_major: u32) -> Result<JavaInstallation> {
@@ -163,13 +156,13 @@ impl JavaManager {
         validate_sha256(&asset.binary.download.checksum)?;
         validate_https_url(&asset.binary.download.link)?;
         if asset.binary.download.size == 0 || asset.binary.download.name.is_empty() {
-            return Err(FlmError::InvalidInput("Adoptium returned incomplete JRE archive metadata".into()));
+            return Err(FlmError::InvalidInput(
+                "Adoptium returned incomplete JRE archive metadata".into(),
+            ));
         }
 
         let release = safe_release_name(&asset.release_name)?;
-        let destination = self
-            .managed_root
-            .join(format!("temurin-{required_major}-{release}"));
+        let destination = self.managed_root.join(format!("temurin-{required_major}-{release}"));
         let javaw = destination.join("bin").join("javaw.exe");
         let java = destination.join("bin").join("java.exe");
         if javaw.is_file() || java.is_file() {
@@ -185,14 +178,11 @@ impl JavaManager {
                 .map_err(|error| FlmError::io(&destination, error))?;
         }
 
-        let archive_path = self.managed_root.join(format!(
-            ".temurin-{required_major}-{}.zip.download",
-            Uuid::new_v4()
-        ));
-        let stage_path = self.managed_root.join(format!(
-            ".temurin-{required_major}-{}.staging",
-            Uuid::new_v4()
-        ));
+        let archive_path = self
+            .managed_root
+            .join(format!(".temurin-{required_major}-{}.zip.download", Uuid::new_v4()));
+        let stage_path =
+            self.managed_root.join(format!(".temurin-{required_major}-{}.staging", Uuid::new_v4()));
 
         let download = self
             .download_runtime_archive(
@@ -242,12 +232,10 @@ impl JavaManager {
                 .await
                 .map_err(|error| FlmError::io(&destination, error))?;
         }
-        fs::rename(&stage_home, &destination)
-            .await
-            .map_err(|error| {
-                let _ = std_fs::remove_dir_all(&stage_path);
-                FlmError::io(&destination, error)
-            })?;
+        fs::rename(&stage_home, &destination).await.map_err(|error| {
+            let _ = std_fs::remove_dir_all(&stage_path);
+            FlmError::io(&destination, error)
+        })?;
         let _ = fs::remove_dir_all(&stage_path).await;
 
         let launch_executable = if javaw.is_file() { javaw } else { java };
@@ -362,9 +350,9 @@ impl JavaManager {
         let mut command = Command::new(&probe_executable);
         command.arg("-version").stdout(Stdio::null()).stderr(Stdio::piped());
         configure_no_console(&mut command);
-        let output = command
-            .output()
-            .map_err(|error| FlmError::Process(format!("Cannot execute {}: {error}", probe_executable.display())))?;
+        let output = command.output().map_err(|error| {
+            FlmError::Process(format!("Cannot execute {}: {error}", probe_executable.display()))
+        })?;
         if !output.status.success() {
             return Err(FlmError::Process(format!(
                 "{} returned exit code {}",
@@ -375,7 +363,10 @@ impl JavaManager {
 
         let text = String::from_utf8_lossy(&output.stderr);
         let major_version = parse_java_major(&text).ok_or_else(|| {
-            FlmError::Process(format!("Cannot parse Java version from {}", probe_executable.display()))
+            FlmError::Process(format!(
+                "Cannot parse Java version from {}",
+                probe_executable.display()
+            ))
         })?;
         let launch_executable = if cfg!(windows) {
             let javaw = probe_executable.with_file_name("javaw.exe");
@@ -384,11 +375,7 @@ impl JavaManager {
             probe_executable
         };
         let is_managed = launch_executable.starts_with(&self.managed_root);
-        Ok(JavaInstallation {
-            executable: launch_executable,
-            major_version,
-            is_managed,
-        })
+        Ok(JavaInstallation { executable: launch_executable, major_version, is_managed })
     }
 }
 
@@ -402,11 +389,7 @@ fn java_executables(runtime_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn java_binary_names() -> Vec<&'static str> {
-    if cfg!(windows) {
-        vec!["java.exe", "javaw.exe"]
-    } else {
-        vec!["java"]
-    }
+    if cfg!(windows) { vec!["java.exe", "javaw.exe"] } else { vec!["java"] }
 }
 
 fn push_unique(candidates: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>, path: PathBuf) {
@@ -422,16 +405,12 @@ fn parse_java_major(text: &str) -> Option<u32> {
     let version = version_start
         .and_then(|start| lower[start..].trim_start_matches('"').split(['"', ' ', '\n']).next())
         .or_else(|| {
-            lower
-                .split_whitespace()
-                .find(|token| token.chars().next().is_some_and(|character| character.is_ascii_digit()))
+            lower.split_whitespace().find(|token| {
+                token.chars().next().is_some_and(|character| character.is_ascii_digit())
+            })
         })?;
     let first = version.split('.').next()?.parse::<u32>().ok()?;
-    if first == 1 {
-        version.split('.').nth(1)?.parse().ok()
-    } else {
-        Some(first)
-    }
+    if first == 1 { version.split('.').nth(1)?.parse().ok() } else { Some(first) }
 }
 
 fn configure_no_console(command: &mut Command) {
@@ -467,7 +446,9 @@ fn safe_release_name(value: &str) -> Result<String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'+' | b'.' | b'_'))
     {
-        return Err(FlmError::InvalidInput("Adoptium release name is not a safe path component".into()));
+        return Err(FlmError::InvalidInput(
+            "Adoptium release name is not a safe path component".into(),
+        ));
     }
     Ok(value.to_owned())
 }
@@ -478,34 +459,26 @@ fn extract_runtime_archive(archive_path: &Path, destination: &Path) -> Result<()
     const MAX_ENTRY_SIZE: u64 = 512 * 1024 * 1024;
 
     std_fs::create_dir_all(destination).map_err(|error| FlmError::io(destination, error))?;
-    let archive_file = File::open(archive_path).map_err(|error| FlmError::io(archive_path, error))?;
-    let mut archive = ZipArchive::new(archive_file)
-        .map_err(|error| FlmError::Archive(error.to_string()))?;
+    let archive_file =
+        File::open(archive_path).map_err(|error| FlmError::io(archive_path, error))?;
+    let mut archive =
+        ZipArchive::new(archive_file).map_err(|error| FlmError::Archive(error.to_string()))?;
     if archive.len() > MAX_ENTRIES {
         return Err(FlmError::Archive("Adoptium archive contains too many entries".into()));
     }
 
     let mut total_size = 0_u64;
     for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| FlmError::Archive(error.to_string()))?;
-        let name = entry
-            .name()
-            .map_err(|error| FlmError::Archive(error.to_string()))?
-            .into_owned();
+        let mut entry =
+            archive.by_index(index).map_err(|error| FlmError::Archive(error.to_string()))?;
+        let name = entry.name().map_err(|error| FlmError::Archive(error.to_string()))?.into_owned();
         let relative = Path::new(&name);
         if relative.is_absolute()
-            || relative
-                .components()
-                .any(|component| !matches!(component, Component::Normal(_)))
+            || relative.components().any(|component| !matches!(component, Component::Normal(_)))
         {
             return Err(FlmError::Archive(format!("Unsafe JRE archive path: {name}")));
         }
-        if entry
-            .unix_mode()
-            .is_some_and(|mode| mode & 0o170000 == 0o120000)
-        {
+        if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
             continue;
         }
 
@@ -524,7 +497,8 @@ fn extract_runtime_archive(archive_path: &Path, destination: &Path) -> Result<()
             std_fs::create_dir_all(parent).map_err(|error| FlmError::io(parent, error))?;
         }
         let mut file = File::create(&output).map_err(|error| FlmError::io(&output, error))?;
-        let copied = io::copy(&mut entry, &mut file).map_err(|error| FlmError::io(&output, error))?;
+        let copied =
+            io::copy(&mut entry, &mut file).map_err(|error| FlmError::io(&output, error))?;
         if copied != size {
             return Err(FlmError::Archive(format!("JRE archive entry {name} was truncated")));
         }

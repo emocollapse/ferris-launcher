@@ -22,8 +22,8 @@ fn main() {
             .set("OriginalFilename", "ferris-launcher.exe")
             .set("FileVersion", env!("CARGO_PKG_VERSION"))
             .set("ProductVersion", env!("CARGO_PKG_VERSION"));
-        resources
-            .compile()
-            .expect("Windows resource compilation failed; verify that the Windows SDK is installed");
+        resources.compile().expect(
+            "Windows resource compilation failed; verify that the Windows SDK is installed",
+        );
     }
 }

@@ -51,7 +51,9 @@ pub enum ProxySettings {
     Direct,
     #[default]
     System,
-    Manual { url: String },
+    Manual {
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -132,7 +134,9 @@ impl ConfigStore {
         }
         let source = fs::read_to_string(&path).map_err(|error| FlmError::io(&path, error))?;
         match toml::from_str::<Settings>(&source) {
-            Ok(settings) if settings.schema_version <= SETTINGS_SCHEMA_VERSION => Ok(Some(settings)),
+            Ok(settings) if settings.schema_version <= SETTINGS_SCHEMA_VERSION => {
+                Ok(Some(settings))
+            }
             Ok(settings) => Err(FlmError::UnsupportedSchema {
                 found: settings.schema_version,
                 supported: SETTINGS_SCHEMA_VERSION,
@@ -160,8 +164,9 @@ impl ConfigStore {
                 "Offline username must be 3–16 ASCII letters, digits or underscores".into(),
             ));
         }
-        Uuid::parse_str(&settings.offline_uuid)
-            .map_err(|error| FlmError::InvalidInput(format!("Invalid offline player UUID: {error}")))?;
+        Uuid::parse_str(&settings.offline_uuid).map_err(|error| {
+            FlmError::InvalidInput(format!("Invalid offline player UUID: {error}"))
+        })?;
         let contents = toml::to_string_pretty(settings)?;
         atomic_write(&self.settings_path(), contents.as_bytes())
     }
@@ -279,7 +284,9 @@ impl ConfigStore {
                 .unwrap_or(0)
                 .cmp(&left.last_played_at.unwrap_or(0))
                 .then_with(|| right.created_at.cmp(&left.created_at))
-                .then_with(|| left.display_name.to_lowercase().cmp(&right.display_name.to_lowercase()))
+                .then_with(|| {
+                    left.display_name.to_lowercase().cmp(&right.display_name.to_lowercase())
+                })
         });
         Ok(instances)
     }
@@ -296,7 +303,9 @@ pub fn validate_display_name(value: &str) -> Result<String> {
             "Profile name must contain between 1 and 64 characters".into(),
         ));
     }
-    if normalized.chars().any(char::is_control) || normalized.chars().any(|c| "<>:\"/\\|?*".contains(c)) {
+    if normalized.chars().any(char::is_control)
+        || normalized.chars().any(|c| "<>:\"/\\|?*".contains(c))
+    {
         return Err(FlmError::InvalidInput(
             "Profile name contains a character that Windows does not allow".into(),
         ));
@@ -304,8 +313,8 @@ pub fn validate_display_name(value: &str) -> Result<String> {
 
     let stem = normalized.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
     const RESERVED: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
-        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     ];
     if RESERVED.contains(&stem.as_str()) {
         return Err(FlmError::InvalidInput(
@@ -329,10 +338,7 @@ pub fn validate_game_version_id(value: &str) -> Result<String> {
 }
 
 fn unix_time() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 fn quarantine_file(path: &Path) -> Result<PathBuf> {
@@ -360,10 +366,8 @@ fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
         .map_err(|error| FlmError::io(&temporary, error))?;
 
     let write_result = (|| {
-        file.write_all(contents)
-            .map_err(|error| FlmError::io(&temporary, error))?;
-        file.sync_all()
-            .map_err(|error| FlmError::io(&temporary, error))?;
+        file.write_all(contents).map_err(|error| FlmError::io(&temporary, error))?;
+        file.sync_all().map_err(|error| FlmError::io(&temporary, error))?;
         drop(file);
 
         if path.is_file() {
@@ -387,11 +391,7 @@ fn replace_file(source: &Path, destination: &Path) -> Result<()> {
     };
 
     let source_wide = source.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
-    let destination_wide = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect::<Vec<_>>();
+    let destination_wide = destination.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
 
     let result = unsafe {
         MoveFileExW(
@@ -401,10 +401,7 @@ fn replace_file(source: &Path, destination: &Path) -> Result<()> {
         )
     };
     if result == 0 {
-        return Err(FlmError::io(
-            destination,
-            std::io::Error::last_os_error(),
-        ));
+        return Err(FlmError::io(destination, std::io::Error::last_os_error()));
     }
     Ok(())
 }
@@ -449,18 +446,19 @@ mod tests {
 
         let settings = store.load_settings().expect("recovery to defaults");
         assert_eq!(settings.schema_version, SETTINGS_SCHEMA_VERSION);
-        assert!(fs::read_dir(store.paths.root.clone())
-            .expect("root entries")
-            .filter_map(std::result::Result::ok)
-            .any(|entry| entry.file_name().to_string_lossy().contains(".broken.")));
+        assert!(
+            fs::read_dir(store.paths.root.clone())
+                .expect("root entries")
+                .filter_map(std::result::Result::ok)
+                .any(|entry| entry.file_name().to_string_lossy().contains(".broken."))
+        );
     }
 
     #[test]
     fn instance_uses_uuid_directory_and_validates_display_name() {
         let (_temp, store) = store();
-        let config = store
-            .create_instance("  Test Profile  ", "1.21.4", 4096)
-            .expect("create profile");
+        let config =
+            store.create_instance("  Test Profile  ", "1.21.4", 4096).expect("create profile");
         assert_eq!(config.display_name, "Test Profile");
         assert!(store.instance_path(config.id).join("instance.toml").is_file());
         assert_eq!(store.load_instances().expect("load").len(), 1);
