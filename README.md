@@ -21,6 +21,19 @@ Native Windows x64 Minecraft launcher built with Rust and Slint. The launcher pr
 - Launch planning from Mojang version metadata, argument placeholder expansion, OS/feature rule evaluation, JVM argument normalization and classpath validation.
 - Game process stdout/stderr capture, in-launcher console, process-tree termination and cooperative installation cancellation.
 
+## Stage 2 capabilities
+
+- Rename profiles by changing `display_name` only; UUID directory names and profile references remain stable.
+- Clone profiles into a new UUID directory using a staging directory and an atomic rename. Clone defaults copy no user data; `saves/`, `config/`, `resourcepacks/`, `shaderpacks/` and `options.txt` have independent opt-in switches.
+- Clone excludes shared `assets/`, `libraries/`, `versions/` and `runtimes/`, plus `logs/`, `crash-reports/`, hidden files, lock files and temporary files.
+- Open a profile's game directory with the platform shell; Windows uses `ShellExecuteW`.
+- Verify Vanilla dependencies against the installed manifest, expected size and SHA-1, with a consolidated list of missing or damaged artifacts.
+- Repair Vanilla dependencies from Mojang metadata. Valid artifacts are reused by the shared downloader; missing or damaged artifacts are downloaded again. Profile `game/` data is not rewritten by repair.
+- Delete first moves the complete profile directory into `backups/deleted-instances/`. Optional game-data removal happens only after that archive move. Shared assets, libraries, versions and runtimes are never removed.
+- Profile locks serialize launch, install, clone, rename, verify, repair and delete operations. Non-zero game exit codes open the console crash summary and write process output to `game/logs/ferris-console.log`.
+
+The delete dialog displays the profile directory before confirmation. The default delete behavior keeps a recoverable copy of both metadata and game data. Enabling permanent game-data removal is an explicit, separately labeled choice; the `instance.toml` recovery record remains in the backup directory.
+
 ## Authentication boundary
 
 Stage 1 uses a locally stored offline player identity (username and UUID). Microsoft, Xbox, XSTS and Minecraft Services authentication are not implemented in this stage. Consequently, this build is suitable for local/offline play and does not provide authenticated access to multiplayer servers that require a Microsoft account.
@@ -55,4 +68,4 @@ The shared root contains `instances`, `assets`, `libraries`, `versions`, `runtim
 
 ## Scope exclusions
 
-Modloaders, Modrinth integration, Microsoft/Xbox authentication, profile migration and release automation beyond the CI build artifact are outside Stage 1 and remain later roadmap work.
+Fabric, Forge and NeoForge installers, Modrinth integration, Microsoft/Xbox authentication, profile migration and release automation beyond the CI build artifact remain later roadmap work. Stage 2 verification and repair currently cover Vanilla profiles only; loader-aware provenance is reserved for Stage 3.
