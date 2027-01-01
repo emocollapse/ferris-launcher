@@ -128,6 +128,16 @@ impl InstanceService {
         let display_name = validate_display_name(new_name)?;
         let source_dir = self.resolve_instance_dir(source_id)?;
         let source_game = source_dir.join("game");
+        if source_game.exists() {
+            let metadata = fs::symlink_metadata(&source_game)
+                .map_err(|error| FlmError::io(&source_game, error))?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(FlmError::Integrity {
+                    path: source_game,
+                    reason: "Profile game directory must be a regular directory, not a link".into(),
+                });
+            }
+        }
 
         let new_id = new_instance_id();
         let destination = self.instance_path(new_id);
@@ -203,6 +213,41 @@ impl InstanceService {
         Ok(DeletedInstance { id, backup_path, game_files_removed, warning })
     }
 
+    pub async fn verify_vanilla(
+        &self,
+        id: InstanceId,
+        installer: &crate::vanilla::VanillaInstaller,
+    ) -> Result<crate::vanilla::VerificationReport> {
+        let _lock = self.lock_instance(id)?;
+        let instance = self.store.load_instance(id)?;
+        if instance.loader != crate::config::LoaderKind::Vanilla {
+            return Err(FlmError::InvalidInput(
+                "Stage 2 repair currently supports Vanilla profiles only".into(),
+            ));
+        }
+        installer.inspect_installed(&instance.game_version_id).await
+    }
+
+    pub async fn repair_vanilla(
+        &self,
+        id: InstanceId,
+        installer: &crate::vanilla::VanillaInstaller,
+        allow_network: bool,
+        cancellation: tokio_util::sync::CancellationToken,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<crate::downloader::DownloadProgress>>,
+    ) -> Result<crate::vanilla::InstallSummary> {
+        let _lock = self.lock_instance(id)?;
+        let instance = self.store.load_instance(id)?;
+        if instance.loader != crate::config::LoaderKind::Vanilla {
+            return Err(FlmError::InvalidInput(
+                "Stage 2 repair currently supports Vanilla profiles only".into(),
+            ));
+        }
+        installer
+            .install(&instance.game_version_id, allow_network, cancellation, progress)
+            .await
+    }
+
     pub fn open_instance_folder(&self, id: InstanceId) -> Result<PathBuf> {
         let instance_dir = self.resolve_instance_dir(id)?;
         let game_dir = instance_dir.join("game");
@@ -251,6 +296,14 @@ fn copy_selected_game_data(
     destination_game: &Path,
     options: CloneOptions,
 ) -> Result<()> {
+    let source_metadata =
+        fs::symlink_metadata(source_game).map_err(|error| FlmError::io(source_game, error))?;
+    if source_metadata.file_type().is_symlink() || !source_metadata.is_dir() {
+        return Err(FlmError::Integrity {
+            path: source_game.to_path_buf(),
+            reason: "Clone source must be a regular game directory".into(),
+        });
+    }
     let source_root =
         fs::canonicalize(source_game).map_err(|error| FlmError::io(source_game, error))?;
     let selected = [
@@ -316,7 +369,11 @@ fn copy_tree_without_links(source: &Path, destination: &Path, source_root: &Path
         fs::create_dir_all(destination).map_err(|error| FlmError::io(destination, error))?;
         for entry in fs::read_dir(source).map_err(|error| FlmError::io(source, error))? {
             let entry = entry.map_err(|error| FlmError::io(source, error))?;
-            let target = destination.join(entry.file_name());
+            let name = entry.file_name();
+            if is_transient_entry(&name) {
+                continue;
+            }
+            let target = destination.join(name);
             copy_tree_without_links(&entry.path(), &target, source_root)?;
         }
     } else if metadata.is_file() {
@@ -332,6 +389,17 @@ fn copy_tree_without_links(source: &Path, destination: &Path, source_root: &Path
         });
     }
     Ok(())
+}
+
+fn is_transient_entry(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    let lower = name.to_ascii_lowercase();
+    name.starts_with('.')
+        || lower == "session.lock"
+        || lower.ends_with(".lock")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".temp")
+        || lower.ends_with('~')
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<()> {
