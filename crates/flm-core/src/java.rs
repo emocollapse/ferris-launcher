@@ -339,8 +339,7 @@ impl JavaManager {
                 path: request.destination.to_path_buf(),
                 reason: format!(
                     "Adoptium JRE archive validation failed: expected {} bytes and SHA-256 {}; received {received} bytes and SHA-256 {actual}",
-                    request.expected_size,
-                    request.expected_sha256
+                    request.expected_size, request.expected_sha256
                 ),
             });
         }

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     FlmError, Result,
-    config::InstanceConfig,
+    config::{InstanceConfig, Settings},
     java::JavaInstallation,
     launch::LaunchRequest,
     mojang::{VersionDetails, VersionSummary},
@@ -27,11 +27,18 @@ pub struct OfflineIdentity {
 #[derive(Debug, Clone)]
 pub struct LaunchPlanner {
     paths: DataPaths,
+    minimum_memory_mb: u32,
+    maximum_memory_mb: u32,
 }
 
 impl LaunchPlanner {
-    pub fn new(paths: DataPaths) -> Self {
-        Self { paths }
+    pub fn new(paths: DataPaths, settings: &Settings) -> Result<Self> {
+        settings.validate()?;
+        Ok(Self {
+            paths,
+            minimum_memory_mb: settings.minimum_memory_mb,
+            maximum_memory_mb: settings.maximum_memory_mb,
+        })
     }
 
     pub fn plan(
@@ -153,6 +160,12 @@ impl LaunchPlanner {
             jvm_arguments.push(expand_placeholders(logging_argument, &logging_values)?);
         }
 
+        let (minimum_memory_mb, maximum_memory_mb) = resolve_memory_allocation(
+            instance.memory_mb,
+            self.minimum_memory_mb,
+            self.maximum_memory_mb,
+        )?;
+
         Ok(LaunchRequest {
             java_executable: java.executable.clone(),
             working_directory: game_dir,
@@ -161,10 +174,29 @@ impl LaunchPlanner {
             natives_directory: installed.natives_directory.clone(),
             jvm_arguments,
             game_arguments,
-            minimum_memory_mb: instance.memory_mb.clamp(512, 1024),
-            maximum_memory_mb: instance.memory_mb,
+            minimum_memory_mb,
+            maximum_memory_mb,
         })
     }
+}
+
+fn resolve_memory_allocation(
+    instance_memory_mb: u32,
+    minimum_memory_mb: u32,
+    maximum_memory_mb: u32,
+) -> Result<(u32, u32)> {
+    if !(512..=131_072).contains(&instance_memory_mb)
+        || !(512..=131_072).contains(&minimum_memory_mb)
+        || !(512..=131_072).contains(&maximum_memory_mb)
+        || minimum_memory_mb > maximum_memory_mb
+    {
+        return Err(FlmError::InvalidInput("Invalid JVM memory limits".into()));
+    }
+
+    Ok((
+        minimum_memory_mb,
+        instance_memory_mb.clamp(minimum_memory_mb, maximum_memory_mb),
+    ))
 }
 
 fn append_argument(
@@ -328,9 +360,7 @@ fn split_legacy_arguments(value: &str) -> Result<Vec<String>> {
     }
 
     if quote.is_some() {
-        return Err(FlmError::InvalidInput(
-            "Unterminated quoted legacy Minecraft argument".into(),
-        ));
+        return Err(FlmError::InvalidInput("Unterminated quoted legacy Minecraft argument".into()));
     }
     if !current.is_empty() {
         output.push(current);
@@ -357,6 +387,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn memory_allocation_respects_global_limits_and_profile_request() {
+        assert_eq!(
+            resolve_memory_allocation(4096, 1024, 8192).expect("profile memory"),
+            (1024, 4096)
+        );
+        assert_eq!(
+            resolve_memory_allocation(16_384, 1024, 8192).expect("capped profile memory"),
+            (1024, 8192)
+        );
+        assert_eq!(
+            resolve_memory_allocation(512, 1024, 8192).expect("minimum profile memory"),
+            (1024, 1024)
+        );
+        assert!(resolve_memory_allocation(4096, 8192, 4096).is_err());
+    }
+
+    #[test]
     fn legacy_argument_parser_preserves_quoted_spaces() {
         let args = split_legacy_arguments(
             r#"--username "Ferris Player" --gameDir "C:\Games\Minecraft" --demo"#,
@@ -370,19 +417,9 @@ mod tests {
 
     #[test]
     fn legacy_argument_parser_preserves_backslashes_and_unescapes_quotes() {
-        let args = split_legacy_arguments(
-            r#"--gameDir "C:\Games\Minecraft" --name "A \"B\"""#,
-        )
-        .expect("legacy args");
-        assert_eq!(
-            args,
-            [
-                "--gameDir",
-                r"C:\Games\Minecraft",
-                "--name",
-                r#"A "B""#
-            ]
-        );
+        let args = split_legacy_arguments(r#"--gameDir "C:\Games\Minecraft" --name "A \"B\"""#)
+            .expect("legacy args");
+        assert_eq!(args, ["--gameDir", r"C:\Games\Minecraft", "--name", r#"A "B""#]);
     }
 
     #[test]

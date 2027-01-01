@@ -11,7 +11,7 @@ Native Windows x64 Minecraft launcher built with Rust and Slint. The launcher pr
 ## Stage 1 capabilities
 
 - Standard data root under `%APPDATA%\\FerrisLauncher` and opt-in portable mode using `portable.flag`.
-- UUID-backed profile directories and TOML settings/profile persistence with schema checks, atomic writes, backup and corruption quarantine.
+- UUID-backed profile directories and TOML settings/profile persistence with schema checks, validated global JVM memory limits, atomic writes, backup and corruption quarantine.
 - Shared HTTPS client with request timeouts, configurable proxy policy, bounded concurrency and connectivity diagnostics.
 - Mojang version manifest cache with ETag/last-good behavior and SHA-1 validation of downloaded version metadata.
 - Cancellable streaming downloads with progress, expected-size and SHA-1 validation before publishing artifacts.

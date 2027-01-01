@@ -45,6 +45,38 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    pub fn validate(&self) -> Result<()> {
+        if !(1..=64).contains(&self.max_parallel_downloads) {
+            return Err(FlmError::InvalidInput(
+                "max_parallel_downloads must be between 1 and 64".into(),
+            ));
+        }
+        if !(512..=131_072).contains(&self.minimum_memory_mb)
+            || !(512..=131_072).contains(&self.maximum_memory_mb)
+            || self.minimum_memory_mb > self.maximum_memory_mb
+        {
+            return Err(FlmError::InvalidInput(
+                "Memory limits must satisfy 512 <= minimum <= maximum <= 131072 MiB".into(),
+            ));
+        }
+        if !(3..=16).contains(&self.offline_username.len())
+            || !self
+                .offline_username
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err(FlmError::InvalidInput(
+                "Offline username must be 3–16 ASCII letters, digits or underscores".into(),
+            ));
+        }
+        Uuid::parse_str(&self.offline_uuid).map_err(|error| {
+            FlmError::InvalidInput(format!("Invalid offline player UUID: {error}"))
+        })?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ProxySettings {
@@ -102,7 +134,9 @@ impl ConfigStore {
             Err(error) => {
                 let broken = quarantine_file(&path)?;
                 tracing::warn!(path = %broken.display(), "Corrupted settings were preserved");
-                if let Some(recovered) = self.read_settings_backup()? {
+                if let Some(mut recovered) = self.read_settings_backup()? {
+                    recovered.schema_version = SETTINGS_SCHEMA_VERSION;
+                    self.save_settings(&recovered)?;
                     return Ok(recovered);
                 }
                 let defaults = Settings::default();
@@ -117,6 +151,24 @@ impl ConfigStore {
                 found: settings.schema_version,
                 supported: SETTINGS_SCHEMA_VERSION,
             });
+        }
+
+        if let Err(error) = settings.validate() {
+            let broken = quarantine_file(&path)?;
+            tracing::warn!(
+                path = %broken.display(),
+                error = %error,
+                "Invalid settings were quarantined"
+            );
+            if let Some(mut recovered) = self.read_settings_backup()? {
+                recovered.schema_version = SETTINGS_SCHEMA_VERSION;
+                self.save_settings(&recovered)?;
+                return Ok(recovered);
+            }
+            let defaults = Settings::default();
+            self.save_settings(&defaults)?;
+            tracing::warn!("Using default settings after invalid settings were quarantined");
+            return Ok(defaults);
         }
 
         if settings.schema_version < SETTINGS_SCHEMA_VERSION {
@@ -134,8 +186,15 @@ impl ConfigStore {
         }
         let source = fs::read_to_string(&path).map_err(|error| FlmError::io(&path, error))?;
         match toml::from_str::<Settings>(&source) {
-            Ok(settings) if settings.schema_version <= SETTINGS_SCHEMA_VERSION => {
+            Ok(settings)
+                if settings.schema_version <= SETTINGS_SCHEMA_VERSION
+                    && settings.validate().is_ok() =>
+            {
                 Ok(Some(settings))
+            }
+            Ok(settings) if settings.schema_version <= SETTINGS_SCHEMA_VERSION => {
+                tracing::warn!(path = %path.display(), "Settings backup contains invalid values");
+                Ok(None)
             }
             Ok(settings) => Err(FlmError::UnsupportedSchema {
                 found: settings.schema_version,
@@ -149,24 +208,7 @@ impl ConfigStore {
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
-        if settings.max_parallel_downloads == 0 || settings.max_parallel_downloads > 64 {
-            return Err(FlmError::InvalidInput(
-                "max_parallel_downloads must be between 1 and 64".into(),
-            ));
-        }
-        if !(3..=16).contains(&settings.offline_username.len())
-            || !settings
-                .offline_username
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return Err(FlmError::InvalidInput(
-                "Offline username must be 3–16 ASCII letters, digits or underscores".into(),
-            ));
-        }
-        Uuid::parse_str(&settings.offline_uuid).map_err(|error| {
-            FlmError::InvalidInput(format!("Invalid offline player UUID: {error}"))
-        })?;
+        settings.validate()?;
         let contents = toml::to_string_pretty(settings)?;
         atomic_write(&self.settings_path(), contents.as_bytes())
     }
@@ -179,11 +221,7 @@ impl ConfigStore {
     ) -> Result<InstanceConfig> {
         let display_name = validate_display_name(display_name)?;
         let game_version_id = validate_game_version_id(game_version_id)?;
-        if !(512..=131_072).contains(&memory_mb) {
-            return Err(FlmError::InvalidInput(
-                "Memory allocation must be between 512 and 131072 MiB".into(),
-            ));
-        }
+        validate_instance_memory(memory_mb)?;
 
         let config = InstanceConfig {
             schema_version: INSTANCE_SCHEMA_VERSION,
@@ -206,6 +244,7 @@ impl ConfigStore {
                 supported: INSTANCE_SCHEMA_VERSION,
             });
         }
+        validate_instance_memory(config.memory_mb)?;
         let directory = self.paths.instances.join(config.id.to_string());
         fs::create_dir_all(&directory).map_err(|error| FlmError::io(&directory, error))?;
         let contents = toml::to_string_pretty(config)?;
@@ -228,6 +267,7 @@ impl ConfigStore {
                 supported: INSTANCE_SCHEMA_VERSION,
             });
         }
+        validate_instance_memory(instance.memory_mb)?;
         Ok(instance)
     }
 
@@ -262,14 +302,20 @@ impl ConfigStore {
                 }
             };
             match toml::from_str::<InstanceConfig>(&source) {
-                Ok(instance) if instance.schema_version <= INSTANCE_SCHEMA_VERSION => {
-                    instances.push(instance);
+                Ok(instance) if instance.schema_version > INSTANCE_SCHEMA_VERSION => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        schema = instance.schema_version,
+                        "Instance config schema is newer than this launcher"
+                    );
                 }
-                Ok(instance) => tracing::warn!(
-                    path = %path.display(),
-                    schema = instance.schema_version,
-                    "Instance config schema is newer than this launcher"
-                ),
+                Ok(instance) if validate_instance_memory(instance.memory_mb).is_err() => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        "Skipping instance config with invalid memory allocation"
+                    );
+                }
+                Ok(instance) => instances.push(instance),
                 Err(error) => tracing::warn!(
                     path = %path.display(),
                     error = %error,
@@ -294,6 +340,15 @@ impl ConfigStore {
     pub fn instance_path(&self, id: InstanceId) -> PathBuf {
         self.paths.instances.join(id.to_string())
     }
+}
+
+fn validate_instance_memory(memory_mb: u32) -> Result<()> {
+    if !(512..=131_072).contains(&memory_mb) {
+        return Err(FlmError::InvalidInput(
+            "Memory allocation must be between 512 and 131072 MiB".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn validate_display_name(value: &str) -> Result<String> {
@@ -425,6 +480,35 @@ mod tests {
         );
         paths.ensure_layout().expect("layout");
         (temp, ConfigStore::new(paths))
+    }
+
+    #[test]
+    fn settings_reject_inconsistent_memory_limits() {
+        let (_temp, store) = store();
+        let mut settings = Settings::default();
+        settings.minimum_memory_mb = 8192;
+        settings.maximum_memory_mb = 4096;
+        assert!(store.save_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn invalid_memory_settings_are_quarantined_and_recovered() {
+        let (_temp, store) = store();
+        let mut settings = Settings::default();
+        settings.minimum_memory_mb = 8192;
+        settings.maximum_memory_mb = 4096;
+        let contents = toml::to_string(&settings).expect("serialize settings");
+        fs::write(store.settings_path(), contents).expect("write invalid settings");
+
+        let recovered = store.load_settings().expect("recover defaults");
+        assert_eq!(recovered.minimum_memory_mb, 1024);
+        assert_eq!(recovered.maximum_memory_mb, 8192);
+        assert!(
+            fs::read_dir(store.paths.root.clone())
+                .expect("root entries")
+                .filter_map(std::result::Result::ok)
+                .any(|entry| entry.file_name().to_string_lossy().contains(".broken."))
+        );
     }
 
     #[test]

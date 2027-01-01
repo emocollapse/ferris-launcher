@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let downloader = Downloader::new(network.clone());
     let installer = VanillaInstaller::new(catalog.clone(), downloader, paths.clone());
     let java_manager = JavaManager::new(paths.runtimes.clone());
-    let planner = LaunchPlanner::new(paths.clone());
+    let planner = LaunchPlanner::new(paths.clone(), &settings)?;
     let runtime = Builder::new_multi_thread().enable_all().build()?;
     let app = AppWindow::new()?;
 
@@ -165,10 +165,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let create_handle = runtime.handle().clone();
     let create_cancel = install_cancellation.clone();
     app.on_create_instance(move |name, version| {
-        let is_installing = create_cancel
-            .lock()
-            .map(|current| current.is_some())
-            .unwrap_or(true);
+        let is_installing = create_cancel.lock().map(|current| current.is_some()).unwrap_or(true);
         if is_installing {
             if let Some(app) = weak.upgrade() {
                 app.set_status_line("An installation is already running".into());
@@ -572,10 +569,7 @@ fn publish_process_output(weak: Weak<AppWindow>, output: ProcessOutput) {
 }
 
 fn unix_time_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 fn instance_rows(instances: Vec<InstanceConfig>) -> ModelRc<InstanceRow> {

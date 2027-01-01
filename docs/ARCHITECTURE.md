@@ -38,6 +38,7 @@ The root contains `instances`, `assets`, `libraries`, `versions`, `runtimes`, `l
 - A schema newer than the running application is rejected without modifying the source file.
 - Invalid profile files are skipped and left intact for diagnosis.
 - Offline identity username and UUID are persisted in settings; they are not Microsoft credentials.
+- Global minimum/maximum JVM heap settings are validated on load/save. Each profile's requested heap is clamped to those global limits before launch.
 
 ## Network and cache
 
