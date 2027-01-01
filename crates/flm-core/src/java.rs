@@ -331,12 +331,16 @@ impl JavaManager {
         drop(file);
 
         let actual = hex::encode(hasher.finalize());
-        if received != expected_size || !actual.eq_ignore_ascii_case(expected_sha256) {
+        if received != request.expected_size
+            || !actual.eq_ignore_ascii_case(request.expected_sha256)
+        {
             let _ = fs::remove_file(request.destination).await;
             return Err(FlmError::Integrity {
-                path: destination.to_path_buf(),
+                path: request.destination.to_path_buf(),
                 reason: format!(
-                    "Adoptium JRE archive validation failed: expected {expected_size} bytes and SHA-256 {expected_sha256}; received {received} bytes and SHA-256 {actual}"
+                    "Adoptium JRE archive validation failed: expected {} bytes and SHA-256 {}; received {received} bytes and SHA-256 {actual}",
+                    request.expected_size,
+                    request.expected_sha256
                 ),
             });
         }
