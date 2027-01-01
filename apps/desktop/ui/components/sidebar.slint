@@ -1,0 +1,95 @@
+import { Button } from "std-widgets.slint";
+
+export component Sidebar inherits Rectangle {
+    in property <string> current_release: "Unknown";
+    callback page_selected(string);
+    callback refresh_requested();
+
+    background: #101721;
+
+    VerticalLayout {
+        padding: 22px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            height: 48px;
+            spacing: 10px;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                border-radius: 12px;
+                background: #d97742;
+                Text {
+                    text: "F";
+                    color: #141820;
+                    font-size: 24px;
+                    font-weight: 900;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                spacing: 0px;
+                Text {
+                    text: "FERRIS";
+                    color: #f2f4f8;
+                    font-size: 16px;
+                    font-weight: 800;
+                }
+                Text {
+                    text: "LAUNCHER  /  V2";
+                    color: #7d8999;
+                    font-size: 9px;
+                    letter-spacing: 1px;
+                }
+            }
+        }
+
+        Rectangle { height: 18px; background: transparent; }
+        Text {
+            text: "WORKSPACE";
+            color: #657386;
+            font-size: 10px;
+            letter-spacing: 1.4px;
+        }
+        Button {
+            text: "Instances";
+            clicked => { root.page_selected("Instances"); }
+        }
+        Button {
+            text: "Network";
+            clicked => { root.page_selected("Network"); }
+        }
+
+        Rectangle { height: 1px; background: #263241; }
+        Text {
+            text: "GAME CATALOG";
+            color: #657386;
+            font-size: 10px;
+            letter-spacing: 1.4px;
+        }
+        Text { text: "Latest release"; color: #a4afbd; font-size: 11px; }
+        Text {
+            text: root.current_release;
+            color: #f2f4f8;
+            font-size: 15px;
+            font-weight: 700;
+        }
+        Button {
+            text: "Refresh catalog";
+            clicked => { root.refresh_requested(); }
+        }
+
+        Rectangle { height: 1px; background: #263241; }
+        Text {
+            text: "DATA MODE";
+            color: #657386;
+            font-size: 10px;
+            letter-spacing: 1.4px;
+        }
+        Text { text: "Local-first"; color: #a4afbd; font-size: 13px; }
+        Rectangle { height: 1fr; background: transparent; }
+        Text { text: "Rust  •  Slint"; color: #697789; font-size: 11px; }
+        Text { text: "Windows x64"; color: #697789; font-size: 10px; }
+    }
+}

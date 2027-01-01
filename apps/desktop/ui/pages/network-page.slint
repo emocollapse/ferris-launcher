@@ -1,0 +1,53 @@
+import { Button } from "std-widgets.slint";
+
+export component NetworkPage inherits Rectangle {
+    in property <string> status: "Not tested";
+    callback test_requested();
+
+    background: #0b0f15;
+
+    VerticalLayout {
+        padding: 30px;
+        spacing: 18px;
+
+        Text {
+            text: "Network diagnostics";
+            color: #f2f4f8;
+            font-size: 25px;
+            font-weight: 700;
+        }
+        Text {
+            text: "Check connectivity to the upstream services used by Ferris Launcher.";
+            color: #8995a5;
+            font-size: 12px;
+        }
+
+        Rectangle {
+            background: #151d29;
+            border-radius: 12px;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 8px;
+                Text {
+                    text: "Connectivity";
+                    color: #f2f4f8;
+                    font-size: 17px;
+                    font-weight: 700;
+                }
+                Text { text: root.status; color: #aab5c3; font-size: 12px; }
+                Button {
+                    text: "Test connection";
+                    clicked => { root.test_requested(); }
+                }
+            }
+        }
+
+        Text {
+            text: "Mojang version metadata and Modrinth API are checked independently. The selected proxy policy is loaded from settings.toml.";
+            color: #8995a5;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 1fr; background: transparent; }
+    }
+}
