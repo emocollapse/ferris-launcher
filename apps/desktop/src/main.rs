@@ -254,12 +254,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cancel_state = install_cancellation.clone();
     let weak = app.as_weak();
     app.on_cancel_install(move || {
-        if let Ok(current) = cancel_state.lock() {
-            if let Some(cancellation) = current.as_ref() {
-                cancellation.cancel();
-                if let Some(app) = weak.upgrade() {
-                    app.set_status_line("Cancelling downloads…".into());
-                }
+        if let Ok(current) = cancel_state.lock()
+            && let Some(cancellation) = current.as_ref()
+        {
+            cancellation.cancel();
+            if let Some(app) = weak.upgrade() {
+                app.set_status_line("Cancelling downloads…".into());
             }
         }
     });
@@ -471,15 +471,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let result = app.run();
-    if let Ok(mut cancellation) = install_cancellation.lock() {
-        if let Some(token) = cancellation.take() {
-            token.cancel();
-        }
+    if let Ok(mut cancellation) = install_cancellation.lock()
+        && let Some(token) = cancellation.take()
+    {
+        token.cancel();
     }
-    if let Ok(active) = active_pid.lock() {
-        if let Some(pid) = *active {
-            let _ = terminate_process_tree(pid);
-        }
+    if let Ok(active) = active_pid.lock()
+        && let Some(pid) = *active
+    {
+        let _ = terminate_process_tree(pid);
     }
     runtime.shutdown_timeout(Duration::from_secs(2));
     result?;
@@ -507,12 +507,11 @@ async fn supervise_game_process(
             status = &mut wait => break status,
         }
     };
-    drop(wait);
 
-    if let Ok(mut active) = active_pid.lock() {
-        if *active == Some(pid) {
-            *active = None;
-        }
+    if let Ok(mut active) = active_pid.lock()
+        && *active == Some(pid)
+    {
+        *active = None;
     }
     let message = match status {
         Ok(status) => format!("Minecraft exited · PID {pid} · {status}"),
